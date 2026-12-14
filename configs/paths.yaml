@@ -1,0 +1,5 @@
+# Every path can be overridden with an environment variable (see README, "Paths").
+# Relative paths are resolved from the repository root.
+data_dir: ${CRA_DATA_DIR:-data}          # datasets, manifests, masks, models_lock.json
+results_dir: ${CRA_RESULTS_DIR:-results} # GPU caches (chunks), merged cells, analysis
+logs_dir: ${CRA_LOGS_DIR:-logs}          # SLURM stdout/stderr

@@ -1,0 +1,202 @@
+# VLM-Monitor: CRA paper 1, Phase 1 (first experiment: Exp 0 + G0)
+
+This repository runs the **first gate of the CRA paper-1 plan (v2.1)**. It answers one question
+before any further compute is spent:
+
+> Does a hidden-state failure monitor carry information that the model's own output confidence
+> does not, at full budget (**P0a**), and on items whose evidence was removed by 11% visual-token
+> compression (**P0b**)?
+
+The answer is a pre-registered GO / AMBIGUOUS / NO-GO decision written to
+`results/g0/analysis/G0_decision.md`. That decision chooses the next experiments (plan v2.1, Section 11).
+A secondary, pre-registered test (**P3e**, new in v2.1) checks whether an *erasure-aware*
+monitor, which also looks at what the compressor threw away, beats the plain monitor.
+
+Everything runs from a blank conda environment: datasets and models are downloaded by scripts,
+GPU work is resumable, and one node with **3 H100s** is enough (about 1 hour of wall time for checks,
+then about 2 to 3 hours per model).
+
+---
+
+## 0. What you need
+
+* A Linux cluster with SLURM, one node with 3 GPUs (H100 80 GB; A100 80 GB also works), and
+  conda (Miniforge or Anaconda) on the login node.
+* Internet on the login node (downloads). Compute nodes can be offline.
+* About 60 GB of disk for weights (`hf_cache/`), 25 GB for data (`data/`), and 40 GB for results.
+* No Hugging Face token is needed (all three models and all datasets are public).
+
+## 1. Setup (login node, about 10 minutes)
+
+```bash
+git clone https://github.com/AryaPawa/VLM-Monitor.git
+cd VLM-Monitor
+# if conda is a module on your cluster:  export CRA_MODULES="anaconda3"   (any module names)
+bash scripts/setup_env.sh          # creates env "cra" (Python 3.12, pinned stack) and runs the CPU tests
+```
+
+`setup_env.sh` ends by running the CPU test suite (about 5 minutes, see Section 7). It must print
+`OK: environment 'cra' is ready`.
+
+Optional: to put the large folders somewhere else (for example scratch), export these before *every*
+command, or add them to your `~/.bashrc`:
+
+```bash
+export CRA_DATA_DIR=/scratch/$USER/cra/data
+export CRA_RESULTS_DIR=/scratch/$USER/cra/results
+export HF_HOME=/scratch/$USER/hf_cache
+```
+
+## 2. Download data and models (login node, about 30 to 60 minutes)
+
+```bash
+bash scripts/download_data.sh
+```
+
+This builds three task manifests under `data/manifests/`:
+
+| Task | Source | Items | Notes |
+|---|---|---|---|
+| `pope_adv` | POPE adversarial (GitHub) with RePOPE corrected labels (GitHub) + COCO val2014 images and instance masks | 2,684 | mask PNGs for every "yes" item (needed for P0b) |
+| `gqa` | `lmms-lab/GQA` testdev-balanced (Hugging Face) | 3,000 | sampled with seed 20261214 |
+| `answerability` | `sungguk/visual-answerability` CLEVR + PlotQA configs (Hugging Face, CC BY 4.0) | about 2,000 | whole groups kept together |
+
+It then downloads the three models and records the exact commit of each one in
+`data/models_lock.json`, so every later job loads the same weights offline:
+LLaVA-1.5-7B (`llava-hf/llava-1.5-7b-hf`), Qwen2.5-VL-7B-Instruct, Qwen3-VL-8B-Instruct.
+
+The script is **idempotent**: finished steps leave a marker in `data/markers/` and are skipped.
+If the network fails, run it again. `data/download_report.json` lists counts and any skipped items.
+
+## 3. Run everything (one command)
+
+```bash
+bash slurm/submit_phase1_first.sh -p <gpu_partition> -A <account>
+```
+
+Any sbatch flag you add (partition, account, `--qos`, `--constraint=h100`) is passed to every job.
+This submits one dependency chain:
+
+| Job | What it does | GPUs | Time limit |
+|---|---|---|---|
+| `exp0_verify` | **Identity gate.** Our inference path (needed to compress tokens and read hidden states) must reproduce the stock Hugging Face model on real data: top-1 agreement ≥ 0.98, answer agreement ≥ 0.97, FastV keep-all equals no compression. Fails the chain if not. | 3 (one model each) | 1 h |
+| `exp0_smoke` | First 200 items of each G0 cell for all 3 models. Writes `results/exp0_smoke/analysis/exp0_accuracy.md` (accuracy with Wilson CIs vs published numbers). | 3 | 2 h |
+| `g0_cache` x 3 | All G0 cells for one model: 3 workers, one per GPU, each taking a fixed hash-based share of items. Then merge. | 3 | 8 h each |
+| `g0_analysis` | CPU only: probes, 5-fold image-disjoint cross-fitting, 10,000-draw paired cluster bootstrap, Holm over models, pre-registered decision. | 0 | 4 h |
+
+Watch progress with `squeue -u $USER` and `tail -f logs/*.log`. Every log line is JSON; the
+`chunk_committed` lines show items done and an ETA per cell.
+
+You can also run the steps one at a time:
+
+```bash
+sbatch -p <part> -A <acct> slurm/exp0_verify.sbatch
+sbatch -p <part> -A <acct> slurm/exp0_smoke.sbatch
+sbatch -p <part> -A <acct> slurm/g0_cache.sbatch llava15_7b     # and qwen25vl_7b, qwen3vl_8b
+sbatch -p <part> -A <acct> slurm/g0_analysis.sbatch
+```
+
+**Compute.** About 50,000 generations per model, at batch size 1, without a KV cache (answers are 1 to 10
+tokens). We estimate 2 to 3 hours of wall time per model on 3 H100s, so about 20 to 25 GPU-hours
+for the whole G0 run. That is well inside the plan's Phase-1 budget of 250 GPU-hours.
+
+## 4. Resume, restart, failures
+
+* Results are written in **chunks** (32 items) with an atomic commit: `arrays.npz` is written first and
+  `records.jsonl` last. A chunk exists only if its `.jsonl` exists. A killed job loses at most the
+  chunk in progress.
+* **To resume, resubmit the same command.** Finished items are skipped. Item ownership is a stable hash
+  of the item id, so you can even resume with a different number of GPUs.
+* `g0_cache` asks SLURM for a signal 5 minutes before its time limit, stops cleanly and requeues itself
+  (`--requeue`). If your cluster forbids requeue, the log says so; resubmit by hand.
+* A per-item error (for example, a corrupt image) is recorded and the run goes on. If more than 2% of
+  items fail after 50 items, the worker stops on purpose, because that signals a bug, not bad luck.
+* Out of memory is never swallowed. It is not expected: 7 to 8B models in bf16 use about 20 GB.
+
+## 5. Outputs
+
+```
+results/
+  exp0_identity/<model>.json            identity gate report (PASS/FAIL, agreement, max logit diff, token counts, prefill ms)
+  exp0_smoke/...                        200-item smoke cells + analysis/exp0_accuracy.md
+  g0/<model>/<task>__<operator>__b<budget*1000>/
+      chunks/                            raw resumable chunks
+      merged/records.jsonl               one row per item: answer, correctness, failure type, confidence features,
+                                         object-kept fraction, token counts, timings, self-consistency, P(True)
+      merged/arrays.npz                  hidden states (4 layers: last prompt token, first answer token, visual mean),
+                                         last-row attention over visual tokens, residuals, object coverage, kept ids
+      merged/summary.json                counts, accuracy, missing/duplicate checks
+  g0/analysis/<model>/g0_<model>.json   all G0 statistics for one model (+ bootstrap draws .npz)
+  g0/analysis/G0_decision.md            THE DECISION (also .json)
+  g0/analysis/exp0_accuracy.md          full-run accuracy vs published numbers
+```
+
+## 6. What G0 decides (pre-registered: `prereg/`)
+
+The thresholds live in `prereg/G0_thresholds.yaml`, which is the only file the analysis reads.
+`prereg/G0_preregistration.md` explains them in prose. **Commit both, with a date, before scoring any G0
+result** (plan target: 17 Dec 2026).
+
+* **P0a GO**: in at least 2 of 3 models, the monitor beats the best output-confidence baseline with Holm
+  one-sided p < 0.05, ΔAUROC ≥ +0.03 and TPR at 10% FPR at least 5 points higher. **NO-GO** if the upper 95%
+  bound of ΔAUROC is below +0.02 in at least 2 models. **AMBIGUOUS** if only the fusion monitor passes.
+* **P0b**: at 11% budget, on removed-evidence items (≤ 25% of the queried object's tokens survive),
+  at least 300 failures and ΔAUROC ≥ +0.05.
+* **P3e (secondary)**: does adding discarded-evidence-mass features (M2e) beat fusion by ≥ +0.02 (Holm)?
+* Each model needs at least 900 failures in total; a model below that is flagged as underpowered.
+
+## 7. Tests (CPU, no downloads)
+
+```bash
+conda activate cra
+python -m pytest -q tests          # about 5 minutes
+bash scripts/smoke_test_cpu.sh     # whole pipeline with tiny models, about 3 minutes
+```
+
+The tests build tiny, randomly initialised models from the **same Hugging Face classes** as LLaVA-1.5,
+Qwen2.5-VL and Qwen3-VL (including DeepStack and M-RoPE), so the real code paths run on CPU. They check:
+
+* our forward pass equals the stock model's logits (all three families), and greedy generation gives
+  the same text as `model.generate`;
+* captured attention equals eager attention probabilities; FastV with all tokens kept equals no
+  compression; FastV's kept set is the top-k of layer K-1 attention and stays fixed while decoding;
+* every operator (random, pool, DivPrune, FastV) runs and respects its budget;
+* object masks map onto the right visual tokens through the real CLIP and Qwen image processors,
+  including LLaVA's pad-to-square;
+* metrics, bootstrap, cross-fitting, the crash-safe store, answer scoring;
+* runner → simulated kill → resume with a different shard count → merge: every item exactly once;
+* the analysis + gate on synthetic results: a planted hidden-state signal gives GO (or AMBIGUOUS at
+  small n), and no signal gives NO-GO.
+
+## 8. Verified vs not yet verified
+
+| Verified (CPU, this repository) | Not verified yet (needs the cluster) |
+|---|---|
+| Exactness vs stock HF for all 3 model families (tiny models) | Real 7 to 8B weights (the `exp0_verify` job checks this first) |
+| Attention capture, FastV, operators, token-grid mapping with real processor configs | Download of the Hugging Face datasets: column names follow the dataset cards; loaders stop with a clear error if a column is missing |
+| Resume, sharding, merge, analysis, gate logic | Wall-clock times (logged per cell, so the first hour tells you) |
+| Pinned requirements install on Python 3.12 (wheels exist for every pin) | SLURM directives on your cluster (partition/account/QoS names are passed on the command line) |
+
+## 9. Troubleshooting
+
+* **`conda not found`**: set `export CRA_MODULES="<your conda module>"`, or install Miniforge in your home.
+* **Older NVIDIA driver** (`python scripts/check_gpu.py` fails inside a job):
+  `pip install --force-reinstall torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu126`
+* **glibc older than 2.28** (very old OS, wheels refuse to install): use a newer login/compute image or a container.
+* **Compute nodes cannot see `hf_cache/`**: put `HF_HOME` on a shared filesystem (Section 1) and re-run `download_data.sh`.
+* **Identity gate FAILs for one model**: the chain stops. Send `results/exp0_identity/<model>.json` and the log. The plan's fallback is Qwen2.5-VL-3B (`qwen25vl_3b` in `configs/models.yaml`).
+* **A cell is incomplete at merge**: resubmit `g0_cache.sbatch <model>`; it only runs the missing items.
+
+## 10. Layout
+
+```
+configs/        paths, models (HF ids, pixel budgets), experiments (g0, exp0_smoke), reference accuracies
+prereg/         G0 thresholds (machine-readable) + pre-registration text
+cra/data/       downloads, manifests, prompts, answer scoring
+cra/models/     inference adapter (exact stock forward + compression + capture), operators, attention capture, token grid
+cra/runner/     resumable sharded runner, merge, identity gate, accuracy report
+cra/analysis/   metrics, cluster bootstrap, cross-fitting, monitors, DEM features, G0 analysis, gate
+slurm/          sbatch files (1 node x 3 GPUs) + one-shot submit script
+scripts/        env setup, downloads, GPU check, CPU smoke test
+tests/          tiny models, synthetic data, unit + end-to-end tests
+```

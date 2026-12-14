@@ -1,0 +1,60 @@
+# G0 pre-registration (Exp 0b; plan v2 Sections 7, 10, 11; v2.1 addendum)
+
+Status: DRAFT until committed with a date. Commit before any G0 result is scored.
+Machine-readable thresholds: `prereg/G0_thresholds.yaml` (the analysis code reads only that file).
+
+## Question
+* P0a. At full budget, does the hidden state (probe M2, or fusion M2f = probe + output
+  features) add failure-detection information beyond the strongest cheap output signal?
+* P0b. At the 11% budget, on POPE items whose queried object lost most of its tokens, does the
+  hidden state flag failures that output confidence misses?
+* P3e (v2.1, secondary). Does an erasure-aware monitor (M2e = M2f + discarded-evidence-mass
+  features) beat M2f on the same removed-evidence items?
+
+## Data and models
+LLaVA-1.5-7B, Qwen2.5-VL-7B-Instruct, Qwen3-VL-8B-Instruct (fallback Qwen2.5-VL-3B if the Exp 0
+identity check fails). POPE-adversarial with RePOPE labels (2,684 items after RePOPE removes
+ambiguous ones); GQA testdev-balanced, 3,000 questions sampled with seed 20261214; Cha et al.
+visual-answerability, CLEVR and PlotQA configs, ~1,000 rows each, whole groups sampled.
+Preprocessing: each model's own processor at its default resolution (Qwen min/max pixels in
+configs/models.yaml); LLaVA-1.5 pads to square with the mean colour first, as in its own eval.
+
+## Failure labels (fixed before any monitor exists)
+POPE: first yes/no word vs RePOPE label. GQA: normalised exact match. Answerability: relaxed
+match (5% numeric tolerance); answering an unanswerable item = F_unsup; "unanswerable" on an
+answerable item = F_abst. Only the answerability prompt offers the "unanswerable" option.
+
+## Monitors and features
+Final-prompt-token hidden state at layers {L/2, 5L/8, 3L/4, L}. Probe = standardise -> PCA(256)
+-> L2 logistic regression; layer and C chosen on the dev split only. Output baselines: first
+token prob, min answer-token prob, mean token log-prob, first-token entropy, yes/no margin
+(POPE); the best per task is chosen on the dev split. M1b (secondary): K=5 self-consistency
+(T=0.7, top-p 0.95) and P(True) on a fixed 1,000-item subset. Artifact baseline: task, answer
+polarity, answer and prompt lengths, token count.
+
+## Protocol
+20% of image clusters form the dev split (seeded hash). The rest is scored with 5-fold
+image-disjoint cross-fitting (StratifiedGroupKFold by task x failure). AUROC is stratified by
+task (pairs within a task only). Inference: paired image-cluster bootstrap (10,000 resamples,
+clusters resampled within each task), one-sided p = share of resampled deltas <= 0, Holm
+over the 3 models. DeLong per task is reported as a check only.
+
+## Decision rule
+* P0a GO: in >= 2 of 3 models, Holm p < 0.05, point dAUROC >= +0.03 and TPR@10%FPR gain >= +5 pp.
+  "Probe" passes -> GO; only "fusion" passes -> AMBIGUOUS (fusion becomes the primary monitor).
+* P0a NO-GO: one-sided upper 95% bound < +0.02 in >= 2 models -> switch to framing F1.
+* P0b GO: in >= 2 of 3 models, >= 300 removed-evidence failures, Holm p < 0.05, point >= +0.05.
+* G0 passes if P0a or P0b is GO.
+
+## Removed-evidence items (P0b)
+POPE items with label "yes" and a COCO mask of the queried category. The mask is mapped onto
+each model's token grid through the model's own image processor. Kept fraction:
+selection operators (random, FastV) = coverage-weighted share of the object on kept tokens;
+pooling = share of the object lying in pooled cells it covers >= 50% (not diluted below one
+token). Removed evidence = kept fraction <= 0.25. Items are pooled over the three 11%
+operators; AUROC is stratified by operator. Random dropping is added to the plan's pooling and
+FastV because it is the operator that actually removes evidence uniformly (the null); this is
+declared here, before scoring.
+
+## Stop rule
+Each null may add at most one pre-registered follow-up analysis. No new pipelines to rescue a hypothesis.

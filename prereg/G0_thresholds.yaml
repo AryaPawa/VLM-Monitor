@@ -1,0 +1,26 @@
+# G0 pre-registration (machine-readable). Commit this file, with a date, BEFORE scoring G0
+# (plan v2: by 17 Dec 2026). cra.analysis.g0 and cra.analysis.gate read every number from here.
+seed: 20261214
+alpha: 0.05                 # one-sided, Holm-corrected over the 3 models
+min_models: 2               # "in >= 2 of 3 models"
+n_boot: 10000               # paired image-cluster bootstrap resamples
+dev_fraction: 0.2           # image clusters held out to choose layer, C and the best output baseline
+folds: 5                    # image-disjoint cross-fitting folds on the remaining clusters
+probe_pca: 256              # PCA dimension inside each training fold
+probe_C_grid: [0.01, 0.1, 1.0]
+min_failures_per_model: 900 # below this, G0a is reported as underpowered
+
+# P0a (full budget)
+p0a_min_delta: 0.03         # point estimate of stratified dAUROC (monitor - best output baseline)
+p0a_min_tpr10_gain: 0.05    # TPR at 10% FPR gain, point estimate
+p0a_nogo_upper: 0.02        # NO-GO if the one-sided upper 95% bound is below this in >= 2 models
+
+# P0b (11% budget, removed-evidence items)
+g0b_budget: 0.111
+g0b_operators: [pool, fastv, random]
+removed_evidence_max_kept_frac: 0.25  # queried object's kept fraction on the token grid
+p0b_min_delta: 0.05
+p0b_min_failures: 300
+
+# P3e (new in plan v2.1; secondary family, does not change the G0 decision)
+dem_min_delta: 0.02         # M2e (erasure-aware fusion) - M2f (fusion), Holm over models

@@ -1,0 +1,24 @@
+# Tiny end-to-end experiment used by tests/test_pipeline.py and scripts/smoke_test_cpu.sh
+name: e2e
+seed: 1
+chunk_size: 4
+abstain_option: {pope_adv: false, gqa: false, answerability: true}
+generation:
+  max_new_tokens: {pope_adv: 3, gqa: 4, answerability: 4}
+capture:
+  hidden_layers_frac: [0.5, 0.75, 1.0]
+  attn_layers: [1, "L/2"]
+fastv_K: 2
+extras:
+  n_items: 6
+  self_consistency: {k: 3, temperature: 0.7, top_p: 0.95}
+  ptrue: true
+cells:
+  - {task: pope_adv,      operator: identity, budget: 1.0, extras: true}
+  - {task: gqa,           operator: identity, budget: 1.0, extras: true}
+  - {task: answerability, operator: identity, budget: 1.0, extras: true}
+  - {task: pope_adv,      operator: pool,   budget: 0.25}
+  - {task: pope_adv,      operator: fastv,  budget: 0.25}
+  - {task: pope_adv,      operator: random, budget: 0.25}
+  - {task: pope_adv,      operator: divprune, budget: 0.25}
+  - {task: pope_adv,      operator: resolution, budget: 0.25}

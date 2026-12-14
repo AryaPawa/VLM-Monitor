@@ -1,0 +1,73 @@
+"""End-to-end CPU tests: runner (sharded, killed, resumed) -> merge, and analysis -> gate."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from cra.utils.config import load_yaml
+from tests.fake_results import make_fake_model
+from tests.synthetic_data import make_data_dir
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def run(*args):
+    r = subprocess.run([sys.executable, "-m", *args], cwd=REPO, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-3000:]
+    return r
+
+
+@pytest.mark.parametrize("family", ["llava", "qwen3_vl"])
+def test_runner_kill_resume_merge(tmp_path, family):
+    data = make_data_dir(tmp_path / "data", n_per_task=10)
+    res = tmp_path / "results"
+    exp = "tests/e2e_exp.yaml"
+    common = ["--exp", exp, "--model", f"tiny_{family}", "--tiny", family, "--device", "cpu",
+              "--data-dir", str(data), "--results-dir", str(res)]
+    # a partial run with 2 shards that stops after one chunk per cell (simulated kill) ...
+    run("cra.runner.run_cells", *common, "--shard", "0", "--num-shards", "2", "--max-chunks", "1")
+    # ... then a restart with a different shard count must finish every item exactly once
+    for s in range(3):
+        run("cra.runner.run_cells", *common, "--shard", str(s), "--num-shards", "3")
+    run("cra.runner.merge", "--exp", exp, "--model", f"tiny_{family}", "--data-dir", str(data),
+        "--results-dir", str(res))
+    cells = load_yaml(REPO / exp)["cells"]
+    for c in cells:
+        from cra.runner.run_cells import cell_name
+
+        mdir = res / f"tiny_{family}" / cell_name(c) / "merged"
+        summary = json.loads((mdir / "summary.json").read_text())
+        assert summary["n_missing"] == 0 and summary["n_duplicates_skipped"] == 0 and summary["n_errors"] == 0, summary
+        recs = [json.loads(l) for l in open(mdir / "records.jsonl")]
+        assert len(recs) == 10 and len({r["item_id"] for r in recs}) == 10
+        assert all(r.get("error") in (None, "") for r in recs)
+        arr = np.load(mdir / "arrays.npz")
+        assert arr["hid_last"].shape[0] == 10 and np.isfinite(arr["hid_last"].astype(np.float32)).all()
+
+
+def _fake(root: Path, effect: bool, dem: bool = False):
+    exp = load_yaml(REPO / "configs/g0.yaml")
+    exp["name"] = "fake"
+    for i, m in enumerate(["mA", "mB", "mC"]):
+        make_fake_model(root, m, exp, effect=effect, n_per_task={"pope_adv": 400, "gqa": 400, "answerability": 300},
+                        seed=10 + i)
+    return exp
+
+
+@pytest.mark.parametrize("effect,expect", [(True, ("GO", "AMBIGUOUS")), (False, ("NO-GO",))])
+def test_g0_gate_recovers_planted_effect(tmp_path, effect, expect):
+    """Planted hidden-state signal -> GO (or AMBIGUOUS at this small n); none -> NO-GO."""
+    exp = _fake(tmp_path, effect)
+    for m in ["mA", "mB", "mC"]:
+        run("cra.analysis.g0", "--exp", "configs/g0.yaml", "--model", m, "--results-dir", str(tmp_path),
+            "--n-boot", "200")
+    run("cra.analysis.gate", "--exp", "configs/g0.yaml", "--models", "mA", "mB", "mC", "--results-dir", str(tmp_path))
+    d = json.loads((tmp_path / "analysis" / "G0_decision.json").read_text())
+    assert d["P0a"]["status"].split(" ")[0] in expect, d["P0a"]["status"]
+    if effect:
+        assert sum(m["fusion_pass"] for m in d["P0a"]["per_model"].values()) >= 2

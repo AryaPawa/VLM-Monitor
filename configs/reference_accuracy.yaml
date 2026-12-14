@@ -1,0 +1,12 @@
+# Published full-budget accuracies used by the Exp 0 sanity report (cra.runner.exp0_report).
+# Fill in null entries from the cited source before 17 Dec; a null is reported as "no reference".
+# Our numbers differ by design where noted (RePOPE labels; a 3,000-question GQA subset).
+llava15_7b:
+  gqa: {value: 62.0, source: "LLaVA-1.5 paper (Liu et al. 2024), GQA testdev-balanced, full set"}
+  pope_adv: {value: null, source: "use RePOPE paper (Neuhaus & Hein 2025) table for LLaVA-1.5-7B, adversarial"}
+qwen25vl_7b:
+  gqa: {value: null, source: "lmms-eval leaderboard or Tan et al. 2604.12035 v4 unpruned row"}
+  pope_adv: {value: null, source: "RePOPE paper if listed, else Tan et al. unpruned row"}
+qwen3vl_8b:
+  gqa: {value: null, source: "lmms-eval or Qwen3-VL technical report"}
+  pope_adv: {value: null, source: "lmms-eval or Qwen3-VL technical report"}

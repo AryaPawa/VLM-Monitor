@@ -1,0 +1,11 @@
+# Keep LF endings in the repository and on checkout for scripts that run on Linux clusters.
+* text=auto eol=lf
+*.sh text eol=lf
+*.sbatch text eol=lf
+*.py text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+*.png binary
+*.jpg binary
+*.pdf binary

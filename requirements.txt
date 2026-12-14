@@ -1,0 +1,24 @@
+# Pinned, tested stack (CPU test suite passes with exactly these versions on Python 3.12/3.13).
+# torch 2.8.0 from PyPI bundles the CUDA 12.8 runtime (no system CUDA toolkit needed).
+# If scripts/check_gpu.py fails on an older driver, install torch from the cu126 index
+# instead (README, "Older NVIDIA driver").
+torch==2.8.0
+torchvision==0.23.0
+transformers==4.57.6          # >= 4.57 is required for Qwen3-VL
+tokenizers==0.22.2
+accelerate==1.10.1
+safetensors==0.8.0
+huggingface_hub==0.36.2       # transformers 4.57 needs huggingface_hub < 1.0
+hf-xet==1.8.2
+datasets==4.8.5               # newest datasets compatible with huggingface_hub < 1.0
+numpy==2.5.5
+pandas==3.1.2
+scipy==1.18.1
+scikit-learn==1.10.0
+pyarrow==26.0.1
+pillow==13.0.0
+PyYAML==6.0.4
+requests==2.34.2
+tqdm==4.70.1
+pycocotools==2.0.11
+pytest==9.2.0

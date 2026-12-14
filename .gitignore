@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+# Data, model caches and results are large and live outside git.
+data/
+results/
+logs/
+hf_cache/
+*.npz
+*.parquet
+!tests/fixtures/**

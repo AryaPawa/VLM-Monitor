@@ -1,0 +1,38 @@
+# Exp 0b = G0 (plan v2, Section 10): P0a at full budget, P0b at the 11% budget.
+name: g0
+seed: 20261214
+chunk_size: 32
+
+# "cannot tell" option: only on the answerability set for G0, so POPE/GQA accuracies stay
+# comparable with published numbers (plan v2, PI question 6 is still open).
+abstain_option: {pope_adv: false, gqa: false, answerability: true}
+generation:
+  max_new_tokens: {pope_adv: 3, gqa: 10, answerability: 10}
+
+capture:
+  hidden_layers_frac: [0.5, 0.625, 0.75, 1.0]   # {L/2, 5L/8, 3L/4, L}; chosen on the dev split
+  attn_layers: [1, "L/4", "L/2"]                # layer 1 = FastV K-1 (deployable DEM); deeper = reference
+fastv_K: 2
+
+# M1b: K=5 self-consistency and P(True) on a fixed 1,000-item subset (full-budget cells only)
+extras:
+  n_items: 1000
+  self_consistency: {k: 5, temperature: 0.7, top_p: 0.95}
+  ptrue: true
+
+cells:
+  # ---- P0a: full budget, all three tasks (extras = M1b subset baselines)
+  - {task: pope_adv,      operator: identity, budget: 1.0, extras: true}
+  - {task: gqa,           operator: identity, budget: 1.0, extras: true}
+  - {task: answerability, operator: identity, budget: 1.0, extras: true}
+  # ---- P0b: 11% budget (64 of 576 LLaVA tokens); pooling and FastV per plan, random added
+  #      as the null operator that truly removes evidence (see prereg)
+  - {task: pope_adv,      operator: pool,   budget: 0.111}
+  - {task: pope_adv,      operator: fastv,  budget: 0.111}
+  - {task: pope_adv,      operator: random, budget: 0.111}
+  - {task: gqa,           operator: pool,   budget: 0.111}
+  - {task: gqa,           operator: fastv,  budget: 0.111}
+  - {task: gqa,           operator: random, budget: 0.111}
+  - {task: answerability, operator: pool,   budget: 0.111}
+  - {task: answerability, operator: fastv,  budget: 0.111}
+  - {task: answerability, operator: random, budget: 0.111}
