@@ -9,9 +9,11 @@ consistent (M-RoPE), and FastV must drop tokens between decoder layers. We there
   3. run the stock decoder layers ourselves (`_run`), mirroring the stock text-model loop:
      rotary embeddings once, layers with a causal SDPA mask, DeepStack injection after the
      first layers (Qwen3-VL), final norm, lm_head,
-  4. decode greedily (or by sampling) WITHOUT a KV cache: every new token re-runs the full
-     sequence. Answers are 1-10 tokens, so this costs ~2-4x a cached decode but removes the
-     cache/position bookkeeping that differs across model families and FastV layers.
+  4. decode greedily (or by sampling) with our own minimal KV cache (`KVCache`). The
+     cache stores, per decoder layer, exactly the keys/values that layer saw at prefill
+     (for FastV, layers >= K only hold the kept tokens), so a cached decode step computes
+     the same function as re-running the whole sequence (`use_cache=False`, kept as the
+     reference and checked in tests/test_adapters.py).
 
 `verify_identity.py` checks that step 3 with the identity operator reproduces the stock
 model's logits and greedy answers (plan v2 Exp 0 gate: "100% outputs identical").
@@ -32,6 +34,33 @@ from cra.models import attention_capture
 from cra.models.operators import FastVSpec, OpResult
 
 FAMILIES = ("llava", "qwen2_5_vl", "qwen3_vl")
+
+
+class KVCache:
+    """Minimal per-layer key/value cache (batch 1). The HF attention modules only call
+    `update(key, value, layer_idx, cache_kwargs)`. Layers may hold different lengths (FastV),
+    which is why the stock DynamicCache bookkeeping is not used."""
+
+    def __init__(self):
+        self.k: dict[int, torch.Tensor] = {}
+        self.v: dict[int, torch.Tensor] = {}
+
+    def update(self, key, value, layer_idx, cache_kwargs=None):
+        if layer_idx in self.k:
+            self.k[layer_idx] = torch.cat([self.k[layer_idx], key], dim=2)
+            self.v[layer_idx] = torch.cat([self.v[layer_idx], value], dim=2)
+        else:
+            self.k[layer_idx], self.v[layer_idx] = key, value
+        return self.k[layer_idx], self.v[layer_idx]
+
+    def lengths(self) -> dict[int, int]:
+        return {i: int(k.shape[2]) for i, k in self.k.items()}
+
+    def truncate(self, lengths: dict[int, int]) -> None:
+        """Roll back to a previous state (used to reuse one prefill for several samples)."""
+        for i, n in lengths.items():
+            self.k[i] = self.k[i][:, :, :n]
+            self.v[i] = self.v[i][:, :, :n]
 
 
 # --------------------------------------------------------------------------- data
@@ -281,7 +310,7 @@ class VLMAdapter:
     @torch.inference_mode()
     def _run(self, embeds, pos, vis_mask, vis_orig, deepstack, fastv: FastVSpec | None,
              capture_layers: tuple[int, ...] = (), hidden_layers: tuple[int, ...] = (),
-             n_orig_vis: int | None = None) -> RunOut:
+             n_orig_vis: int | None = None, cache: KVCache | None = None) -> RunOut:
         h = embeds[None]
         pos_ids = pos[None] if pos.dim() == 1 else pos[:, None, :]
         cos, sin = self.text_model.rotary_emb(h, pos_ids)
@@ -324,8 +353,8 @@ class VLMAdapter:
                     hid_last[li] = h[0, -1].float()
                     if vis_mask.any():
                         hid_vis[li] = h[0, vis_mask].float().mean(0)
-                out = layer(h, attention_mask=None, position_ids=None, past_key_values=None,
-                            use_cache=False, cache_position=None, position_embeddings=(cos, sin))
+                out = layer(h, attention_mask=None, position_ids=None, past_key_values=cache,
+                            use_cache=cache is not None, cache_position=None, position_embeddings=(cos, sin))
                 h = out[0] if isinstance(out, tuple) else out
                 if deepstack is not None and li < len(deepstack):
                     h = h.clone()
@@ -352,6 +381,28 @@ class VLMAdapter:
         return RunOut(logits=logits, hidden_last=hl, hidden_vis=hv, attn=attn,
                       fastv_kept=fastv.kept_orig if fastv is not None else None)
 
+    @torch.inference_mode()
+    def _step(self, tok: int, pos_new: torch.Tensor, cache: KVCache,
+              hidden_layers: tuple[int, ...] = ()) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """One cached decode step for a new (text) token. No visual token is added, so there
+        is no DeepStack injection and no FastV drop; every layer attends to its own cache."""
+        h = self.embed(torch.tensor([tok], device=self.device))[None].to(self.dtype)  # [1,1,D]
+        pos_ids = pos_new.reshape(1, 1) if pos_new.dim() == 0 else pos_new.reshape(-1, 1, 1)
+        cos, sin = self.text_model.rotary_emb(h, pos_ids)
+        hid = {}
+        for li, layer in enumerate(self.layers):
+            if li in hidden_layers:
+                hid[li] = h[0, -1].float()
+            out = layer(h, attention_mask=None, position_ids=None, past_key_values=cache,
+                        use_cache=True, cache_position=None, position_embeddings=(cos, sin))
+            h = out[0] if isinstance(out, tuple) else out
+        hn = self.text_model.norm(h)
+        if self.n_layers in hidden_layers:
+            hid[self.n_layers] = hn[0, -1].float()
+        logits = self.lm_head(hn[:, -1]).float()[0]
+        order = sorted(hidden_layers)
+        return logits, (torch.stack([hid[i] for i in order]) if order else None)
+
     # ---------------------------------------------------------------- generate
     @staticmethod
     def _choose(logits: torch.Tensor, sample: dict | None, gen: torch.Generator | None) -> int:
@@ -369,37 +420,36 @@ class VLMAdapter:
         return int(torch.multinomial(probs.cpu(), 1, generator=gen).item())
 
     @torch.inference_mode()
-    def generate(self, enc: Encoded, op: OpResult, max_new_tokens: int,
-                 capture_layers: tuple[int, ...] = (), hidden_layers: tuple[int, ...] = (),
-                 sample: dict | None = None, seed: int = 0, want_answer_hidden: bool = True,
-                 contiguous_positions: bool = False) -> GenOut:
+    def _prefill(self, enc: Encoded, op: OpResult, capture_layers, hidden_layers, contiguous_positions, use_cache):
         embeds, pos, vis_mask, vis_orig, deepstack = self.assemble(enc, op, contiguous_positions)
         n_orig = enc.vis_end - enc.vis_start
         fastv = copy.copy(op.fastv) if op.fastv is not None else None
         if fastv is not None:
             fastv.kept_orig = None
-        gen = torch.Generator().manual_seed(int(seed)) if sample is not None else None
+        cache = KVCache() if use_cache else None
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
         t0 = time.perf_counter()
         out = self._run(embeds, pos, vis_mask, vis_orig, deepstack, fastv, capture_layers,
-                        hidden_layers, n_orig_vis=n_orig)
+                        hidden_layers, n_orig_vis=n_orig, cache=cache)
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
         prefill_ms = (time.perf_counter() - t0) * 1e3
-        n_forwards = 1
-        first = out
-        p0 = torch.softmax(first.logits, -1)
-        first_entropy = float(-(p0 * torch.log(p0.clamp_min(1e-30))).sum())
-        p_yes = float(p0[self.yes_ids].sum()) if self.yes_ids else float("nan")
-        p_no = float(p0[self.no_ids].sum()) if self.no_ids else float("nan")
-        prompt_len = int(embeds.shape[0])
-        tokens, probs = [], []
-        hidden_ans = None
+        state = dict(embeds=embeds, pos=pos, vis_mask=vis_mask, vis_orig=vis_orig, deepstack=deepstack,
+                     fastv=fastv, n_orig=n_orig, cache=cache)
+        return out, prefill_ms, state
+
+    def _decode(self, first: RunOut, st: dict, max_new_tokens: int, hidden_layers, sample, gen,
+                want_answer_hidden: bool):
+        """Decode from a prefill. Returns (tokens, probs, hidden_ans, n_forwards)."""
+        out_logits = first.logits
+        tokens, probs, hidden_ans, n_fwd = [], [], None, 0
+        pos = st["pos"]
         last_pos = pos[..., -1]
+        embeds, vis_mask = st["embeds"], st["vis_mask"]
         for step in range(max_new_tokens):
-            probs_t = torch.softmax(out.logits, -1)
-            tok = self._choose(out.logits, sample, gen)
+            probs_t = torch.softmax(out_logits, -1)
+            tok = self._choose(out_logits, sample, gen)
             tokens.append(tok)
             probs.append(float(probs_t[tok]))
             if tok in self.eos_ids:
@@ -407,20 +457,40 @@ class VLMAdapter:
             need_next = (step + 1 < max_new_tokens) or (step == 0 and want_answer_hidden)
             if not need_next:
                 break
-            e = self.embed(torch.tensor([tok], device=self.device))
-            embeds = torch.cat([embeds, e.to(embeds.dtype)], 0)
             last_pos = last_pos + 1
-            pos = torch.cat([pos, last_pos[..., None]], -1)
-            vis_mask = torch.cat([vis_mask, torch.zeros(1, dtype=torch.bool, device=self.device)])
-            # re-run the whole sequence; FastV keeps the token set chosen at prefill
-            out = self._run(embeds, pos, vis_mask, vis_orig, deepstack, fastv, (),
-                            hidden_layers if step == 0 else (), n_orig_vis=n_orig)
-            n_forwards += 1
+            hl = hidden_layers if step == 0 else ()
+            if st["cache"] is not None:
+                out_logits, hid = self._step(tok, last_pos, st["cache"], hl)
+            else:  # reference path: re-run the whole sequence
+                e = self.embed(torch.tensor([tok], device=self.device))
+                embeds = torch.cat([embeds, e.to(embeds.dtype)], 0)
+                pos = torch.cat([pos, last_pos[..., None]], -1)
+                vis_mask = torch.cat([vis_mask, torch.zeros(1, dtype=torch.bool, device=self.device)])
+                ro = self._run(embeds, pos, vis_mask, st["vis_orig"], st["deepstack"], st["fastv"], (), hl,
+                               n_orig_vis=st["n_orig"])
+                out_logits, hid = ro.logits, ro.hidden_last
+            n_fwd += 1
             if step == 0:
-                hidden_ans = out.hidden_last
+                hidden_ans = hid
             if step + 1 >= max_new_tokens:
                 break
+        return tokens, probs, hidden_ans, n_fwd
+
+    @torch.inference_mode()
+    def generate(self, enc: Encoded, op: OpResult, max_new_tokens: int,
+                 capture_layers: tuple[int, ...] = (), hidden_layers: tuple[int, ...] = (),
+                 sample: dict | None = None, seed: int = 0, want_answer_hidden: bool = True,
+                 contiguous_positions: bool = False, use_cache: bool = True) -> GenOut:
+        first, prefill_ms, st = self._prefill(enc, op, capture_layers, hidden_layers, contiguous_positions, use_cache)
+        gen = torch.Generator().manual_seed(int(seed)) if sample is not None else None
+        tokens, probs, hidden_ans, n_fwd = self._decode(first, st, max_new_tokens, hidden_layers, sample, gen,
+                                                        want_answer_hidden)
+        p0 = torch.softmax(first.logits, -1)
+        first_entropy = float(-(p0 * torch.log(p0.clamp_min(1e-30))).sum())
+        p_yes = float(p0[self.yes_ids].sum()) if self.yes_ids else float("nan")
+        p_no = float(p0[self.no_ids].sum()) if self.no_ids else float("nan")
         text = self.tokenizer.decode([t for t in tokens if t not in self.eos_ids], skip_special_tokens=True)
+        fastv, n_orig = st["fastv"], st["n_orig"]
         if fastv is not None:
             kept = fastv.kept_orig
             resid = np.ones(n_orig, dtype=np.float32)
@@ -433,9 +503,25 @@ class VLMAdapter:
             hidden_last=first.hidden_last, hidden_ans=hidden_ans, hidden_vis=first.hidden_vis,
             attn=first.attn, kept_orig=kept, resid=resid,
             n_vis_kept=int(kept.numel()) if fastv is not None else int(op.vis.shape[0]),
-            seq_len=prompt_len,
-            prefill_ms=prefill_ms, n_forwards=n_forwards,
+            seq_len=int(st["embeds"].shape[0]), prefill_ms=prefill_ms, n_forwards=1 + n_fwd,
         )
+
+    @torch.inference_mode()
+    def sample_texts(self, enc: Encoded, op: OpResult, max_new_tokens: int, sample: dict,
+                     seeds: list[int], use_cache: bool = True) -> list[str]:
+        """Several sampled answers from ONE prefill (self-consistency). Each sample uses its own
+        generator seed, so the result equals separate `generate(..., sample, seed)` calls."""
+        first, _, st = self._prefill(enc, op, (), (), False, use_cache)
+        base = st["cache"].lengths() if st["cache"] is not None else None
+        texts = []
+        for sd in seeds:
+            if base is not None:
+                st["cache"].truncate(base)
+            gen = torch.Generator().manual_seed(int(sd))
+            tokens, _, _, _ = self._decode(first, st, max_new_tokens, (), sample, gen, False)
+            texts.append(self.tokenizer.decode([t for t in tokens if t not in self.eos_ids],
+                                               skip_special_tokens=True).strip())
+        return texts
 
     @torch.inference_mode()
     def stock_last_logits(self, image: Image.Image, prompt: str) -> torch.Tensor:

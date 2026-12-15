@@ -92,3 +92,30 @@ def test_bootstrap_p_value_calibrated_under_null():
 def test_holm():
     adj = holm({"a": 0.01, "b": 0.04, "c": 0.03})
     assert abs(adj["a"] - 0.03) < 1e-12 and abs(adj["c"] - 0.06) < 1e-12 and abs(adj["b"] - 0.06) < 1e-12
+
+
+def test_cluster_spanning_strata_is_rejected_and_task_resampling_is_joint():
+    import pytest
+    from cra.analysis.bootstrap import cluster_weights
+
+    clusters = np.array(["a", "a", "b", "b"])
+    ops = np.array(["pool", "fastv", "pool", "fastv"])
+    with pytest.raises(ValueError):
+        cluster_weights(clusters, ops, 10, 0)
+    W = cluster_weights(clusters, np.array(["pope"] * 4), 200, 0)
+    assert np.all(W[:, 0] == W[:, 1]) and np.all(W[:, 2] == W[:, 3])  # same image, same weight
+
+
+def test_fusion_keeps_low_dim_features_through_pca():
+    from cra.analysis.metrics import auroc
+    from cra.analysis.monitors import fit_predict
+
+    rng = np.random.default_rng(0)
+    n, d = 1200, 400
+    y = rng.integers(0, 2, n)
+    H = rng.normal(size=(n, d)) * 5.0  # high-variance hidden block with no signal
+    conf = y + rng.normal(scale=0.5, size=n)  # one informative output feature
+    X = np.column_stack([H, conf])
+    tr, te = np.arange(n) < 900, np.arange(n) >= 900
+    s = fit_predict(X[tr], y[tr], X[te], 1.0, n_pca=8, n_hidden=d)
+    assert auroc(y[te], s) > 0.9  # PCA on everything would discard `conf`

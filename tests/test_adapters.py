@@ -115,3 +115,35 @@ def test_compressed_runs_and_budget(adapter, name):
     assert g.hidden_last.shape[0] == 2 and torch.isfinite(g.hidden_last).all()
     assert g.attn[1].shape == (n,)
     assert np.all((g.resid >= 0) & (g.resid <= 1 + 1e-6))
+
+
+@pytest.mark.parametrize("name", ["identity", "fastv", "pool", "random"])
+def test_kv_cache_equals_full_recompute(adapter, name):
+    """The cached decode must compute the same function as re-running the whole sequence."""
+    img = _image(7, size=(84, 84))
+    enc = adapter.encode(img, PROMPT)
+    pos = adapter.visual_positions(enc)
+    budget = 1.0 if name == "identity" else 0.25
+    op = apply_operator(name, enc.vis, enc.deepstack, pos, enc.grid, budget, "item-kv", K=2)
+    hl = (2, adapter.n_layers)
+    a = adapter.generate(enc, op, max_new_tokens=5, hidden_layers=hl, use_cache=True)
+    b = adapter.generate(enc, op, max_new_tokens=5, hidden_layers=hl, use_cache=False)
+    assert a.token_ids == b.token_ids and a.text == b.text
+    assert np.allclose(a.token_probs, b.token_probs, atol=1e-5)
+    assert torch.allclose(a.hidden_ans, b.hidden_ans, atol=1e-4)
+    assert a.n_forwards == b.n_forwards
+    sample = {"temperature": 0.7, "top_p": 0.95}
+    sa = adapter.generate(enc, op, 4, sample=sample, seed=11, use_cache=True)
+    sb = adapter.generate(enc, op, 4, sample=sample, seed=11, use_cache=False)
+    assert sa.token_ids == sb.token_ids
+
+
+def test_shared_prefill_sampling_equals_separate_calls(adapter):
+    img = _image(8)
+    enc = adapter.encode(img, PROMPT)
+    op = _identity(adapter, enc)
+    sample = {"temperature": 0.9, "top_p": 0.95}
+    seeds = [3, 4, 5, 6, 7]
+    shared = adapter.sample_texts(enc, op, 4, sample, seeds)
+    separate = [adapter.generate(enc, op, 4, sample=sample, seed=s, want_answer_hidden=False).text for s in seeds]
+    assert shared == separate

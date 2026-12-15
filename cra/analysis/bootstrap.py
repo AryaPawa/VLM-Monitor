@@ -1,7 +1,7 @@
 """Paired image-cluster bootstrap and Holm correction (plan v2, Section 11).
 
-Resampling unit = image cluster, drawn with replacement WITHIN each stratum (task, or cell
-for G0b), so the task mix is fixed. Every monitor is evaluated on the same resample
+Resampling unit = image cluster, drawn with replacement WITHIN each resampling stratum
+(the task), so the task mix is fixed; a cluster must lie in exactly one resampling stratum. Every monitor is evaluated on the same resample
 (paired). Statistics are computed with integer item weights, which makes each resample
 O(n) after a single sort.
 """
@@ -67,6 +67,10 @@ def cluster_weights(clusters, strata, n_boot: int, seed: int) -> np.ndarray:
     strata = np.asarray(strata)
     rng = np.random.default_rng(seed)
     n = clusters.size
+    pairs = np.unique(np.stack([clusters.astype(str), strata.astype(str)]), axis=1)
+    if np.unique(pairs[0]).size != pairs.shape[1]:
+        raise ValueError("a cluster spans several resampling strata: resample by a coarser stratum "
+                         "(e.g. task), otherwise its items get independent weights")
     W = np.zeros((n_boot, n), dtype=np.float32)
     for g in np.unique(strata):
         m = np.flatnonzero(strata == g)
