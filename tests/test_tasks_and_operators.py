@@ -92,3 +92,16 @@ def test_kept_fraction_and_dem():
     attn[:, 10] = 0.1
     f = dem_features(attn, resid)
     assert abs(f[0] - 0.1 / 0.4) < 1e-12 and abs(f[4] - 0.4) < 1e-12
+
+
+def test_numbers_with_separators_and_bools():
+    from cra.data.download import parse_bool
+    from cra.data.tasks import relaxed_match
+
+    assert relaxed_match("1,000", "1000") and relaxed_match("1,020", "1000") and not relaxed_match("1,100", "1000")
+    assert relaxed_match("45%", "45") and relaxed_match("$3.5", "3.5") and relaxed_match("two", "2")
+    assert not relaxed_match("1 2", "12")
+    assert parse_bool("False") is False and parse_bool("true") is True and parse_bool(0) is False
+    import pytest
+    with pytest.raises(ValueError):
+        parse_bool("maybe")

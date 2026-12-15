@@ -13,8 +13,8 @@ A secondary, pre-registered test (**P3e**, new in v2.1) checks whether an *erasu
 monitor, which also looks at what the compressor threw away, beats the plain monitor.
 
 Everything runs from a blank conda environment: datasets and models are downloaded by scripts,
-GPU work is resumable, and one node with **3 H100s** is enough (about 1 hour of wall time for checks,
-then about 2 to 3 hours per model).
+GPU work is resumable, and one node with **3 H100s** is enough (about 1 to 2 hours of wall time for the checks,
+then an estimated 1 hour or less per model).
 
 ---
 
@@ -96,9 +96,10 @@ sbatch -p <part> -A <acct> slurm/g0_cache.sbatch llava15_7b     # and qwen25vl_7
 sbatch -p <part> -A <acct> slurm/g0_analysis.sbatch
 ```
 
-**Compute.** About 50,000 generations per model, at batch size 1, without a KV cache (answers are 1 to 10
-tokens). We estimate 2 to 3 hours of wall time per model on 3 H100s, so about 20 to 25 GPU-hours
-for the whole G0 run. That is well inside the plan's Phase-1 budget of 250 GPU-hours.
+**Compute.** About 37,000 generations per model (7,700 items at full budget, 23,000 compressed, and
+self-consistency + P(True) on a fixed 1,000-item subset), at batch size 1 with a KV cache; the 5
+self-consistency samples share one prefill. Answers are 1 to 10 tokens, so the prefill dominates.
+We estimate under 10 GPU-hours for all three models, inside the plan's 30 GPU-hours for Exp 0 + 0b. The `chunk_committed` log lines give the real ETA within the first hour.
 
 ## 4. Resume, restart, failures
 
@@ -157,13 +158,16 @@ The tests build tiny, randomly initialised models from the **same Hugging Face c
 Qwen2.5-VL and Qwen3-VL (including DeepStack and M-RoPE), so the real code paths run on CPU. They check:
 
 * our forward pass equals the stock model's logits (all three families), and greedy generation gives
-  the same text as `model.generate`;
+  the same text as `model.generate`; the KV-cached decode equals re-running the full sequence
+  (identity, FastV, pooling, random), and shared-prefill sampling equals separate calls;
 * captured attention equals eager attention probabilities; FastV with all tokens kept equals no
   compression; FastV's kept set is the top-k of layer K-1 attention and stays fixed while decoding;
 * every operator (random, pool, DivPrune, FastV) runs and respects its budget;
 * object masks map onto the right visual tokens through the real CLIP and Qwen image processors,
   including LLaVA's pad-to-square;
-* metrics, bootstrap, cross-fitting, the crash-safe store, answer scoring;
+* metrics, bootstrap (one weight per image across operators), cross-fitting, the crash-safe store,
+  answer scoring; the fusion monitor keeps low-dimensional features that PCA would discard;
+* no source file is hidden by `.gitignore` (the bug that dropped `cra/data/` from the first push);
 * runner → simulated kill → resume with a different shard count → merge: every item exactly once;
 * the analysis + gate on synthetic results: a planted hidden-state signal gives GO (or AMBIGUOUS at
   small n), and no signal gives NO-GO.

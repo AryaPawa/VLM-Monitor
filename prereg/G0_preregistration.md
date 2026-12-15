@@ -26,7 +26,9 @@ answerable item = F_abst. Only the answerability prompt offers the "unanswerable
 
 ## Monitors and features
 Final-prompt-token hidden state at layers {L/2, 5L/8, 3L/4, L}. Probe = standardise -> PCA(256)
--> L2 logistic regression; layer and C chosen on the dev split only. Output baselines: first
+-> L2 logistic regression; layer and C chosen on the dev split only. PCA acts on the hidden-state
+columns only: in the fusion (M2f) and erasure-aware (M2e) monitors the output, task and DEM
+features are standardised and enter the logistic regression unreduced. Output baselines: first
 token prob, min answer-token prob, mean token log-prob, first-token entropy, yes/no margin
 (POPE); the best per task is chosen on the dev split. M1b (secondary): K=5 self-consistency
 (T=0.7, top-p 0.95) and P(True) on a fixed 1,000-item subset. Artifact baseline: task, answer
@@ -52,7 +54,9 @@ each model's token grid through the model's own image processor. Kept fraction:
 selection operators (random, FastV) = coverage-weighted share of the object on kept tokens;
 pooling = share of the object lying in pooled cells it covers >= 50% (not diluted below one
 token). Removed evidence = kept fraction <= 0.25. Items are pooled over the three 11%
-operators; AUROC is stratified by operator. Random dropping is added to the plan's pooling and
+operators; AUROC is stratified by operator. In the bootstrap an image keeps ONE weight across
+the three operators (clusters are resampled within task), because the same image and question
+appear under every operator. Random dropping is added to the plan's pooling and
 FastV because it is the operator that actually removes evidence uniformly (the null); this is
 declared here, before scoring.
 

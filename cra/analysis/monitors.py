@@ -16,6 +16,7 @@ from __future__ import annotations
 import warnings
 
 import numpy as np
+from sklearn.compose import ColumnTransformer
 from sklearn.decomposition import PCA
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import LogisticRegression
@@ -78,25 +79,34 @@ def artifact_features(recs: list[dict], tasks: tuple[str, ...]) -> np.ndarray:
     return f
 
 
-def make_probe(C: float, n_pca: int | None):
-    steps = [StandardScaler()]
-    if n_pca:
-        steps.append(PCA(n_components=n_pca, svd_solver="randomized", random_state=0))
-    steps.append(LogisticRegression(C=C, max_iter=3000))
-    return make_pipeline(*steps)
+def make_probe(C: float, n_pca: int | None, n_hidden: int | None = None, n_cols: int | None = None):
+    """Scaler -> PCA on the first `n_hidden` columns (the hidden state) only; the remaining
+    low-dimensional columns (output, task, DEM features) are standardised and passed to the
+    logistic regression unreduced, so PCA cannot discard them. n_hidden=None: no PCA block."""
+    lr = LogisticRegression(C=C, max_iter=3000)
+    if not n_pca or not n_hidden:
+        return make_pipeline(StandardScaler(), lr)
+    hid = make_pipeline(StandardScaler(), PCA(n_components=n_pca, svd_solver="randomized", random_state=0))
+    if n_cols is None or n_hidden >= n_cols:
+        return make_pipeline(hid, lr)
+    ct = ColumnTransformer([("hidden", hid, slice(0, n_hidden)),
+                            ("other", StandardScaler(), slice(n_hidden, n_cols))])
+    return make_pipeline(ct, lr)
 
 
-def fit_predict(X_tr, y_tr, X_te, C: float, n_pca: int | None) -> np.ndarray:
-    n_pca = min(n_pca, X_tr.shape[0] - 1, X_tr.shape[1]) if n_pca else None
-    model = make_probe(C, n_pca)
+def fit_predict(X_tr, y_tr, X_te, C: float, n_pca: int | None, n_hidden: int | None = None) -> np.ndarray:
+    n_hidden = X_tr.shape[1] if (n_pca and n_hidden is None) else n_hidden
+    n_pca = min(n_pca, X_tr.shape[0] - 1, n_hidden) if n_pca else None
+    model = make_probe(C, n_pca, n_hidden, X_tr.shape[1])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConvergenceWarning)
+        warnings.simplefilter("ignore", FutureWarning)  # sklearn 1.10 renames C -> alpha; same model
         model.fit(X_tr, y_tr)
     return model.predict_proba(X_te)[:, 1]
 
 
 def cross_fit_scores(X: np.ndarray, y: np.ndarray, clusters, strata, k: int, seed: int,
-                     C: float, n_pca: int | None) -> tuple[np.ndarray, np.ndarray]:
+                     C: float, n_pca: int | None, n_hidden: int | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Out-of-fold failure probabilities. Scaler/PCA/logistic are fit inside each fold."""
     folds = assign_folds(clusters, y, strata, k, seed)
     oof = np.full(y.size, np.nan)
@@ -104,18 +114,19 @@ def cross_fit_scores(X: np.ndarray, y: np.ndarray, clusters, strata, k: int, see
         te, tr = folds == f, folds != f
         if len(np.unique(y[tr])) < 2:
             raise ValueError(f"fold {f}: training data has a single class")
-        oof[te] = fit_predict(X[tr], y[tr], X[te], C, n_pca)
+        oof[te] = fit_predict(X[tr], y[tr], X[te], C, n_pca, n_hidden)
     return oof, folds
 
 
 def select_on_dev(X_by_option: dict, y: np.ndarray, clusters, strata, seed: int,
-                  Cs=(0.01, 0.1, 1.0), n_pca: int | None = 256, k: int = 3) -> tuple[object, float, dict]:
+                  Cs=(0.01, 0.1, 1.0), n_pca: int | None = 256, k: int = 3,
+                  n_hidden: int | None = None) -> tuple[object, float, dict]:
     """Choose (feature option, C) by grouped k-fold AUROC on the dev split only."""
     table = {}
     best, best_auc = None, -np.inf
     for opt, X in X_by_option.items():
         for C in Cs:
-            oof, _ = cross_fit_scores(X, y, clusters, strata, k, seed, C, n_pca)
+            oof, _ = cross_fit_scores(X, y, clusters, strata, k, seed, C, n_pca, n_hidden)
             auc = stratified_auroc(y, oof, strata)
             table[f"{opt}|C={C}"] = auc
             if auc > best_auc:

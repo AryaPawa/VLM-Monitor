@@ -5,10 +5,10 @@ __pycache__/
 .venv/
 venv/
 # Data, model caches and results are large and live outside git.
-data/
-results/
-logs/
-hf_cache/
+# Root-anchored (leading /) so that source folders such as cra/data/ are NOT ignored.
+/data/
+/results/
+/logs/
+/hf_cache/
 *.npz
 *.parquet
-!tests/fixtures/**

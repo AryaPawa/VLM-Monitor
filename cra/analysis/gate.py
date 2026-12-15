@@ -124,7 +124,8 @@ def to_markdown(d: dict) -> str:
                  f"{'yes' if r['pass'] else 'no'} | {fmt(r['erasure_aware_minus_fusion'])} | "
                  f"{'-' if r['erasure_aware_holm_p'] is None else format(r['erasure_aware_holm_p'], '.4f')} | "
                  f"{fmt(r['dem_only_minus_best_output'])} |")
-    L += ["", "Bootstrap: paired image-cluster, stratified by task (P0a) or operator (P0b); Holm over models.",
+    L += ["", "Bootstrap: paired image-cluster, clusters resampled within task (one weight per image, also across "
+          "the P0b operators); AUROC stratified by task (P0a) or operator (P0b); Holm over models.",
           "Numbers come from results/<exp>/analysis/<model>/g0_<model>.json."]
     return "\n".join(L) + "\n"
 

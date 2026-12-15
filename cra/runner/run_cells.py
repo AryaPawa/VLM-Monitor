@@ -161,11 +161,10 @@ class Worker:
     def extras(self, item, img, enc, op, greedy_text, max_new, abstain) -> dict:
         sc_cfg = self.exp["extras"]["self_consistency"]
         key = answer_key(item, greedy_text)
-        answers = []
-        for k in range(int(sc_cfg["k"])):
-            gs = self.ad.generate(enc, op, max_new, sample={"temperature": sc_cfg["temperature"], "top_p": sc_cfg["top_p"]},
-                                  seed=stable_int(self.exp["seed"], "sc", item.item_id, k), want_answer_hidden=False)
-            answers.append(answer_key(item, gs.text))
+        seeds = [stable_int(self.exp["seed"], "sc", item.item_id, k) for k in range(int(sc_cfg["k"]))]
+        texts = self.ad.sample_texts(enc, op, max_new, {"temperature": sc_cfg["temperature"], "top_p": sc_cfg["top_p"]},
+                                     seeds)  # one shared prefill for all k samples
+        answers = [answer_key(item, t) for t in texts]
         agree = float(np.mean([a == key for a in answers]))
         _, counts = np.unique(np.array(answers + [key]), return_counts=True)
         p = counts / counts.sum()
@@ -233,7 +232,8 @@ class Worker:
         d = ref["hid_last"].shape[-1] if ref is not None else 1
         out = {}
         for k in ("hid_last", "hid_ans", "hid_vis"):
-            out[k] = np.stack([(a[k].numpy() if a is not None else np.zeros((nL, d))) for a in arrs]).astype(np.float16)
+            # float32: mid-layer residual streams can exceed the float16 range (massive activations)
+            out[k] = np.stack([(a[k].numpy() if a is not None else np.zeros((nL, d))) for a in arrs]).astype(np.float32)
         for k, dt in (("attn", np.float16), ("resid", np.float16), ("cov", np.float16), ("kept", np.int32)):
             flat, off = pack_ragged([(a[k] if a is not None else np.zeros(0)) for a in arrs], dt)
             out[f"rg_{k}"], out[f"rg_{k}__off"] = flat, off

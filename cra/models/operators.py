@@ -7,7 +7,7 @@ the sequence, their position ids, and bookkeeping used by the analysis:
   kept_orig : original token indices that survive (selection operators) or, for pooling,
               the representative (centre) token of each pooled cell
   resid     : per original token, how much of it is lost, in [0, 1]
-              (selection: 1 dropped / 0 kept; pooling: ||v - pooled(v)||^2 / ||v||^2)
+              (selection: 1 dropped / 0 kept; pooling: ||v - pooled(v)|| / ||v||, clipped to 1)
 
 Position ids: by default every surviving token keeps its ORIGINAL position id (1-D for
 LLaVA, 3-D M-RoPE for Qwen), and pooled tokens take the position of their cell's centre
@@ -130,7 +130,7 @@ def op_pool(vis, deepstack, pos, grid, budget: float, **_) -> OpResult:
         p = vf[m].mean(0)
         pooled.append(p)
         centres.append(centre)
-        err = ((vf[m] - p) ** 2).sum(-1) / (vf[m] ** 2).sum(-1).clamp_min(1e-12)
+        err = (vf[m] - p).norm(dim=-1) / vf[m].norm(dim=-1).clamp_min(1e-12)
         resid[members] = err.clamp(0, 1).cpu().numpy()
         for li, d in enumerate(deepstack or []):
             ds_pooled[li].append(d[m].float().mean(0))

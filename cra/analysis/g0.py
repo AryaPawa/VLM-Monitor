@@ -68,11 +68,12 @@ def monitor_block(recs, H, y, tasks, clusters, dev, cfg, seed, layer=None, C=Non
     k, n_pca = int(cfg["folds"]), int(cfg["probe_pca"])
     Cs = tuple(cfg["probe_C_grid"])
     choices = {}
+    d = H.shape[2]  # hidden width: PCA acts on these columns only (monitors.make_probe)
     if layer is None:
         opts = {li: np.hstack([H[dev][:, li, :], T[dev]]) for li in range(H.shape[1])}
-        (layer, C), _, table = select_on_dev(opts, y[dev], clusters[dev], tasks[dev], seed, Cs, n_pca)
+        (layer, C), _, table = select_on_dev(opts, y[dev], clusters[dev], tasks[dev], seed, Cs, n_pca, n_hidden=d)
         f_opts = {"fusion": np.hstack([H[dev][:, layer, :], outF[dev], T[dev]])}
-        (_, C_f), _, table_f = select_on_dev(f_opts, y[dev], clusters[dev], tasks[dev], seed, Cs, n_pca)
+        (_, C_f), _, table_f = select_on_dev(f_opts, y[dev], clusters[dev], tasks[dev], seed, Cs, n_pca, n_hidden=d)
         choices.update(dev_table_probe=table, dev_table_fusion=table_f)
     choices.update(layer_index=int(layer), C_probe=float(C), C_fusion=float(C_f))
     main = ~dev
@@ -80,12 +81,12 @@ def monitor_block(recs, H, y, tasks, clusters, dev, cfg, seed, layer=None, C=Non
     Xf = np.hstack([H[:, layer, :], outF, T])
     Xa = artifact_features(recs, tasks_t)
     sc = {}
-    sc["M2_probe"], folds = cross_fit_scores(Xp[main], y[main], clusters[main], tasks[main], k, seed, C, n_pca)
-    sc["M2f_fusion"], _ = cross_fit_scores(Xf[main], y[main], clusters[main], tasks[main], k, seed, C_f, n_pca)
+    sc["M2_probe"], folds = cross_fit_scores(Xp[main], y[main], clusters[main], tasks[main], k, seed, C, n_pca, d)
+    sc["M2f_fusion"], _ = cross_fit_scores(Xf[main], y[main], clusters[main], tasks[main], k, seed, C_f, n_pca, d)
     sc["ART_artifact"], _ = cross_fit_scores(Xa[main], y[main], clusters[main], tasks[main], k, seed, 1.0, None)
     if extra is not None:
         Xe = np.hstack([Xf, extra])
-        sc["M2e_erasure_aware"], _ = cross_fit_scores(Xe[main], y[main], clusters[main], tasks[main], k, seed, C_f, n_pca)
+        sc["M2e_erasure_aware"], _ = cross_fit_scores(Xe[main], y[main], clusters[main], tasks[main], k, seed, C_f, n_pca, d)
     return sc, choices, folds
 
 
@@ -100,8 +101,12 @@ def summarize_scores(y, scores: dict, strata, fpr_list=(0.05, 0.10)) -> dict:
     return out
 
 
-def paired_bootstrap(y, scores: dict, strata, clusters, pairs: list[tuple[str, str]], B: int, seed: int) -> tuple[dict, dict]:
-    W = cluster_weights(clusters, strata, B, seed)
+def paired_bootstrap(y, scores: dict, strata, clusters, pairs: list[tuple[str, str]], B: int, seed: int,
+                     resample_strata=None) -> tuple[dict, dict]:
+    """AUROC is stratified by `strata`; clusters are resampled within `resample_strata`
+    (default: the same). An image that appears in several strata (G0b: one POPE image under 3
+    operators) must get ONE weight per resample, so G0b resamples by task, not by operator."""
+    W = cluster_weights(clusters, strata if resample_strata is None else resample_strata, B, seed)
     fns = {k: StratifiedWeightedAUROC(y, s, strata) for k, s in scores.items()}
     boot = {k: np.array([fn(w) for w in W]) for k, fn in fns.items()}
     res, draws = {}, {}
@@ -186,7 +191,7 @@ def run_g0b(cells: dict[str, Cell], exp: dict, pre: dict, seed: int, choices: di
     b_cells = [c for c in exp["cells"] if abs(float(c["budget"]) - float(pre["g0b_budget"])) < 1e-9
                and c["operator"] in pre["g0b_operators"]]
     full_by_task = {c["task"]: cells[cell_name(c)] for c in exp["cells"] if c["operator"] == "identity" and float(c["budget"]) == 1.0}
-    pooled = {k: [] for k in ("y", "strata", "clusters", "kept", "BEST_OUTPUT", "M2_probe", "M2f_fusion",
+    pooled = {k: [] for k in ("y", "strata", "tasks", "clusters", "kept", "BEST_OUTPUT", "M2_probe", "M2f_fusion",
                               "M2e_erasure_aware", "DEM_l0")}
     per_cell = {}
     for op in pre["g0b_operators"]:
@@ -232,6 +237,7 @@ def run_g0b(cells: dict[str, Cell], exp: dict, pre: dict, seed: int, choices: di
         pooled["y"].append(y[main])
         pooled["strata"].append(np.array([op] * int(main.sum())))
         pooled["clusters"].append(clusters[main])
+        pooled["tasks"].append(tasks[main])
         pooled["kept"].append(kept)
         for k in ("BEST_OUTPUT", "M2_probe", "M2f_fusion", "M2e_erasure_aware", "DEM_l0"):
             pooled[k].append(scores_main[k])
@@ -251,7 +257,8 @@ def run_g0b(cells: dict[str, Cell], exp: dict, pre: dict, seed: int, choices: di
         res["summary"] = summarize_scores(y, scores, strata)
         primary = [("M2f_fusion", "BEST_OUTPUT"), ("M2_probe", "BEST_OUTPUT")]
         secondary = [("M2e_erasure_aware", "M2f_fusion"), ("M2e_erasure_aware", "BEST_OUTPUT"), ("DEM_l0", "BEST_OUTPUT")]
-        res["bootstrap"], draws = paired_bootstrap(y, scores, strata, clusters, primary + secondary, int(pre["n_boot"]), seed + 2)
+        res["bootstrap"], draws = paired_bootstrap(y, scores, strata, clusters, primary + secondary, int(pre["n_boot"]),
+                                                   seed + 2, resample_strata=P["tasks"][rem])
         zero = (P["kept"][rem] == 0)
         if zero.sum() > 20 and 0 < y[zero].sum() < zero.sum():
             res["zero_kept_bin"] = {"n": int(zero.sum()), "failures": int(y[zero].sum()),
