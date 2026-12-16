@@ -181,7 +181,7 @@ class Worker:
     def run_cell(self, cell: dict, items: list[Item], extras_ids: set[str], limit: int | None, max_chunks: int | None) -> dict:
         name = cell_name(cell)
         store = ChunkStore(self.results_dir / self.model_key / name)
-        removed = store.cleanup_tmp()
+        removed = store.cleanup_tmp(self.shard)  # own files only: other shards are live
         done = store.done_ids()
         todo_all = [it for it in items if it.item_id not in done]
         if limit is not None:

@@ -96,6 +96,19 @@ sbatch -p <part> -A <acct> slurm/g0_cache.sbatch llava15_7b     # and qwen25vl_7
 sbatch -p <part> -A <acct> slurm/g0_analysis.sbatch
 ```
 
+**Clusters that allow one GPU per job** (e.g. IU Quartz `h100-single`): use the single-GPU chain,
+which runs each model as `NS` independent 1-GPU shard jobs plus a CPU merge:
+
+```bash
+GPU_FLAGS="-A <acct> -p <gpu_partition> --gres=gpu:1" CPU_FLAGS="-A <acct> -p <cpu_partition>" \
+  NS=4 MODELS="llava15_7b qwen25vl_7b qwen3vl_8b" bash slurm/single_gpu/launch.sh
+```
+
+`SKIP_VERIFY=1` / `SKIP_SMOKE=1` skip stages a model already passed. If a merge reports missing
+items, its log line `missing_by_shard` names the shard job(s) to resubmit. Before committing the
+pre-registration, `python -m cra.analysis.g0_power --models <models>` counts the failures each G0
+rule needs (labels only, no monitor scores).
+
 **Compute.** About 37,000 generations per model (7,700 items at full budget, 23,000 compressed, and
 self-consistency + P(True) on a fixed 1,000-item subset), at batch size 1 with a KV cache; the 5
 self-consistency samples share one prefill. Answers are 1 to 10 tokens, so the prefill dominates.

@@ -30,24 +30,34 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--exp", required=True)
-    ap.add_argument("--models", nargs="+", required=True)
+    ap.add_argument("--models", nargs="+", required=True,
+                    help="models to report; every other model with merged cells in the results dir is added, "
+                         "so per-model merge jobs no longer overwrite each other's rows")
     ap.add_argument("--results-dir", default=None)
     args = ap.parse_args()
     exp = load_yaml(args.exp)
     refs = load_yaml("configs/reference_accuracy.yaml")
     results_dir = Path(args.results_dir) if args.results_dir else load_paths()["results_dir"] / exp["name"]
-    lines = ["| model | cell | n | accuracy % | 95% CI | mean visual tokens kept | reference | flag |", "|---|---|---|---|---|---|---|---|"]
-    for m in args.models:
+    models = list(dict.fromkeys(args.models))
+    if results_dir.exists():
+        for d in sorted(p for p in results_dir.iterdir() if p.is_dir() and p.name != "analysis"):
+            if d.name not in models and any(d.glob("*/merged/records.jsonl")):
+                models.append(d.name)
+    lines = ["| model | cell | n | accuracy % | 95% CI | mean visual tokens kept | abstained % | failures wrong/unsup/abst "
+             "| reference | flag |", "|---|---|---|---|---|---|---|---|---|---|"]
+    for m in models:
         for c in exp["cells"]:
             rec_path = results_dir / m / cell_name(c) / "merged" / "records.jsonl"
             if not rec_path.exists():
-                lines.append(f"| {m} | {cell_name(c)} | - | not merged | | | | |")
+                lines.append(f"| {m} | {cell_name(c)} | - | not merged | | | | | | |")
                 continue
             recs = [json.loads(l) for l in open(rec_path) if l.strip()]
             ok = [r for r in recs if not r.get("error")]
             n, k = len(ok), sum(r["correct"] for r in ok)
             lo, hi = wilson(k, n)
             toks = sum(r["n_vis_kept"] for r in ok) / max(n, 1)
+            abst = 100 * sum(bool(r.get("abstained")) for r in ok) / max(n, 1)
+            ft = {t: sum(r.get("failure_type") == t for r in ok) for t in ("wrong", "unsup", "abst")}
             ref = (refs.get(m, {}) or {}).get(c["task"], {}) if float(c["budget"]) == 1.0 else {}
             rv = ref.get("value") if ref else None
             flag = ""
@@ -56,7 +66,7 @@ def main() -> None:
                 if abs(100 * k / n - rv) > max(2.0, 2 * se):
                     flag = "CHECK"
             lines.append(f"| {m} | {cell_name(c)} | {n} | {100 * k / max(n, 1):.1f} | [{100 * lo:.1f}, {100 * hi:.1f}] | "
-                         f"{toks:.0f} | {'-' if rv is None else rv} | {flag} |")
+                         f"{toks:.0f} | {abst:.1f} | {ft['wrong']}/{ft['unsup']}/{ft['abst']} | {'-' if rv is None else rv} | {flag} |")
     out = results_dir / "analysis" / "exp0_accuracy.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines) + "\n")
