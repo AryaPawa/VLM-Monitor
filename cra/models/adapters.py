@@ -536,6 +536,31 @@ class VLMAdapter:
         out = self.model(**inputs, use_cache=False)
         return out.logits[0, -1].float()
 
+    def greedy_generation_config(self, max_new_tokens: int):
+        """A plain greedy GenerationConfig for the stock reference.
+
+        `model.generate(do_sample=False)` still applies every OTHER logits processor in the
+        checkpoint's generation_config.json. Qwen2.5-VL-7B-Instruct ships
+        repetition_penalty=1.05, which divides the logit of every token already in the context
+        (prompt included) and flips near-tie digits in long numbers: that, not our path, made
+        the 15 Dec identity gate fail on 4 PlotQA items. Our decode is plain argmax, so the
+        reference must be too. Only the special-token ids are inherited."""
+        from transformers import GenerationConfig
+
+        src = self.model.generation_config
+        return GenerationConfig(
+            max_new_tokens=int(max_new_tokens), do_sample=False, num_beams=1,
+            temperature=None, top_p=None, top_k=None, repetition_penalty=1.0, no_repeat_ngram_size=0,
+            eos_token_id=src.eos_token_id, pad_token_id=src.pad_token_id, bos_token_id=src.bos_token_id,
+        )
+
+    def generation_config_overrides(self) -> dict:
+        """Non-greedy settings in the checkpoint's generation_config (reported, never used)."""
+        gc = self.model.generation_config
+        keys = ("do_sample", "temperature", "top_p", "top_k", "repetition_penalty", "no_repeat_ngram_size",
+                "length_penalty", "num_beams")
+        return {k: getattr(gc, k, None) for k in keys if getattr(gc, k, None) is not None}
+
     @torch.inference_mode()
     def stock_generate(self, image: Image.Image, prompt: str, max_new_tokens: int) -> str:
         image = self.prepare_image(image)
@@ -545,7 +570,9 @@ class VLMAdapter:
         inputs.pop("token_type_ids", None)
         if "pixel_values" in inputs:
             inputs["pixel_values"] = inputs["pixel_values"].to(self.dtype)
-        ids = self.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
-                                  temperature=None, top_p=None, top_k=None)
+        # use_model_defaults=False: otherwise transformers >= 4.50 copies the checkpoint's
+        # do_sample / repetition_penalty back over every value left at its library default
+        ids = self.model.generate(**inputs, generation_config=self.greedy_generation_config(max_new_tokens),
+                                  use_model_defaults=False)
         new = ids[0, inputs["input_ids"].shape[1]:]
         return self.tokenizer.decode(new, skip_special_tokens=True).strip()

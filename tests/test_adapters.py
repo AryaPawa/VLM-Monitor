@@ -51,6 +51,22 @@ def test_greedy_generate_matches_stock_generate(adapter):
     assert 1 <= g.n_forwards <= 6
 
 
+def test_stock_reference_ignores_checkpoint_sampling_config():
+    """Qwen2.5-VL-7B-Instruct's generation_config.json sets do_sample=True, temperature=1e-6 and
+    repetition_penalty=1.05. The stock reference must still be plain greedy, or long numbers
+    drift (the 15 Dec identity-gate failure on PlotQA). Fails if either setting leaks through."""
+    ad = tiny_adapter("qwen2_5_vl")
+    gc = ad.model.generation_config
+    gc.do_sample, gc.temperature, gc.repetition_penalty = True, 1e-6, 1.05
+    prompt = "how many 2 3 4 dog ? answer using a single word or phrase ."
+    for s in range(8):
+        img = _image(20 + s)
+        enc = ad.encode(img, prompt)
+        ours = ad.generate(enc, _identity(ad, enc), max_new_tokens=10, want_answer_hidden=False).text
+        assert ours == ad.stock_generate(img, prompt, max_new_tokens=10)
+    assert ad.generation_config_overrides()["repetition_penalty"] == 1.05
+
+
 def test_fastv_keep_all_equals_identity(adapter):
     img = _image(3)
     enc = adapter.encode(img, PROMPT)

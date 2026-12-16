@@ -56,9 +56,14 @@ class ChunkStore:
 
     # ------------------------------------------------------------------ reading
     def committed_chunks(self) -> list[Path]:
-        """Committed chunk tags, sorted by name (tags start with a timestamp)."""
+        """Committed chunk tags, sorted by name (tags start with a timestamp).
+
+        "chunk-*.jsonl" also matches another writer's in-flight "chunk-<tag>.tmp.jsonl"
+        (whose ".tmp.npz" partner exists for a moment), which may be half written: skip those."""
         out = []
         for p in sorted(self.chunk_dir.glob("chunk-*.jsonl")):
+            if ".tmp" in p.name:
+                continue
             if p.with_suffix(".npz").exists():
                 out.append(p)
         return out
@@ -87,17 +92,31 @@ class ChunkStore:
                 arrays = {k: z[k] for k in z.files}
             yield recs, arrays
 
-    def cleanup_tmp(self) -> int:
-        """Remove temporary files left by a killed writer. Returns the number removed."""
+    def cleanup_tmp(self, shard: int | None = None) -> int:
+        """Remove files left by a KILLED writer. Returns the number removed.
+
+        Shards of one cell run concurrently (one SLURM job per GPU), so a shard must only touch
+        its own files: another shard's ".tmp" files are in flight, and its ".npz" without a
+        ".jsonl" is the normal state between its two renames. Deleting them crashed LLaVA G0
+        shard 2 on 15 Dec (FileNotFoundError in _fsync_file) and can silently drop a chunk.
+        With `shard` given, only files tagged "-sNN-" for that shard are removed (a rerun of the
+        same shard index is the only writer that can own them). shard=None removes everything
+        and is only safe when no other writer can be running on this cell."""
+        tag = None if shard is None else f"-s{int(shard):02d}-"
+        mine = lambda p: tag is None or tag in p.name
         n = 0
         for p in self.chunk_dir.glob("*.tmp*"):
+            if not mine(p):
+                continue
             try:
                 p.unlink()
                 n += 1
             except FileNotFoundError:
                 pass
-        # an .npz without its .jsonl is an uncommitted chunk: remove it as well
+        # an .npz without its .jsonl is an uncommitted chunk of a killed writer: remove it as well
         for p in self.chunk_dir.glob("chunk-*.npz"):
+            if ".tmp" in p.name or not mine(p):
+                continue
             if not p.with_suffix(".jsonl").exists():
                 p.unlink(missing_ok=True)
                 n += 1
