@@ -56,3 +56,55 @@ def test_chunkstore_rejects_bad_chunks(tmp_path):
         st.write_chunk([{"item_id": "a"}, {"item_id": "a"}], {"x": np.zeros((2, 1))}, 0)
     with pytest.raises(ValueError):
         st.write_chunk([{"item_id": "a"}], {"x": np.zeros((2, 1))}, 0)
+
+
+def test_cleanup_only_touches_own_shard(tmp_path):
+    """15 Dec Quartz crash: a shard starting a cell deleted another live shard's tmp files."""
+    st = ChunkStore(tmp_path / "cell")
+    st.write_chunk([{"item_id": "a"}], {"x": np.zeros((1, 2))}, shard=0)
+    d = st.chunk_dir
+    # shard 0 is mid-write: both tmp files exist, the jsonl only half written ...
+    (d / "chunk-00000000000000000002-s00-live.tmp.npz").write_bytes(b"npz in flight")
+    (d / "chunk-00000000000000000002-s00-live.tmp.jsonl").write_text('{"item_id": "b"}\n{"item_')
+    # ... and another shard-0 chunk sits between its npz rename and its jsonl commit
+    (d / "chunk-00000000000000000003-s00-mid.npz").write_bytes(b"renamed npz")
+    # files of a killed shard-1 writer
+    (d / "chunk-00000000000000000004-s01-dead.tmp.jsonl").write_text("x")
+    (d / "chunk-00000000000000000005-s01-dead.npz").write_bytes(b"x")
+    # an in-flight tmp pair is never a committed chunk (and is not parsed)
+    assert st.done_ids() == {"a"}
+    assert st.cleanup_tmp(shard=1) == 2
+    assert (d / "chunk-00000000000000000002-s00-live.tmp.npz").exists()
+    assert (d / "chunk-00000000000000000002-s00-live.tmp.jsonl").exists()
+    assert (d / "chunk-00000000000000000003-s00-mid.npz").exists()
+    assert sum(len(r) for r, _ in st.iter_chunks()) == 1
+
+
+def _writer(cell_dir, shard, n_chunks):
+    st = ChunkStore(cell_dir)
+    for c in range(n_chunks):
+        st.write_chunk([{"item_id": f"s{shard}-c{c}-{k}"} for k in range(4)], {"x": np.zeros((4, 64))}, shard)
+
+
+def _restarter(cell_dir, shard, n_loops):
+    st = ChunkStore(cell_dir)
+    for _ in range(n_loops):  # a shard that keeps (re)starting the same cell
+        st.cleanup_tmp(shard)
+        st.done_ids()
+
+
+def test_concurrent_shards_do_not_interfere(tmp_path):
+    import multiprocessing as mp
+
+    cell = tmp_path / "cell"
+    ChunkStore(cell)
+    ctx = mp.get_context("spawn")
+    procs = [ctx.Process(target=_writer, args=(cell, s, 60)) for s in (0, 1)]
+    procs.append(ctx.Process(target=_restarter, args=(cell, 2, 3000)))
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join(120)
+    assert [p.exitcode for p in procs] == [0, 0, 0]
+    st = ChunkStore(cell)
+    assert len(st.done_ids()) == 2 * 60 * 4

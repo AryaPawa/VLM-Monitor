@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -18,12 +19,13 @@ from cra.runner.run_cells import cell_name, load_items
 from cra.utils.chunkstore import ChunkStore, pack_ragged, unpack_ragged
 from cra.utils.config import load_paths, load_yaml
 from cra.utils.logging import log
+from cra.utils.seeding import stable_int
 
 RAGGED = ("attn", "resid", "cov", "kept")
 DENSE = ("hid_last", "hid_ans", "hid_vis", "ok")
 
 
-def merge_cell(cell_dir: Path, expected_ids: list[str] | None) -> dict:
+def merge_cell(cell_dir: Path, expected_ids: list[str] | None, num_shards: int | None = None) -> dict:
     store = ChunkStore(cell_dir)
     rows: dict[str, dict] = {}
     dense: dict[str, dict[str, np.ndarray]] = {k: {} for k in DENSE}
@@ -61,6 +63,9 @@ def merge_cell(cell_dir: Path, expected_ids: list[str] | None) -> dict:
     summary = {
         "cell": cell_dir.name, "n_rows": len(ids), "n_errors": len(ids) - len(ok), "n_duplicates_skipped": n_dup,
         "n_missing": len(missing), "missing_examples": missing[:5],
+        # which `--shard i` (of --num-shards) owns the missing items: rerun exactly those jobs
+        "missing_by_shard": ({str(k): v for k, v in sorted(Counter(
+            stable_int("shard", i) % num_shards for i in missing).items())} if num_shards and missing else {}),
         "accuracy": float(np.mean([r["correct"] for r in ok])) if ok else None,
         "n_failures": int(sum(r["failure"] for r in ok)),
     }
@@ -74,6 +79,8 @@ def main() -> None:
     ap.add_argument("--model", required=True)
     ap.add_argument("--allow-incomplete", action="store_true")
     ap.add_argument("--limit-per-cell", type=int, default=None)
+    ap.add_argument("--num-shards", type=int, default=None,
+                    help="shard count of the GPU jobs: missing items are then reported per owning shard")
     ap.add_argument("--data-dir", default=None)
     ap.add_argument("--results-dir", default=None)
     args = ap.parse_args()
@@ -94,7 +101,7 @@ def main() -> None:
         items = items_by_task[cell["task"]]
         if args.limit_per_cell is not None:
             items = items[: args.limit_per_cell]
-        s = merge_cell(cdir, [it.item_id for it in items])
+        s = merge_cell(cdir, [it.item_id for it in items], args.num_shards)
         log("cell_merged", model=args.model, **s)
         if s["n_missing"] > 0:
             bad.append(cell_name(cell))

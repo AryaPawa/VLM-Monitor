@@ -91,6 +91,9 @@ def main() -> None:
     report = {"model": args.model, "n": len(rows), "top1_agreement": top1, "answer_agreement": ans,
               "max_abs_logit_diff_median": float(np.median([r["max_abs_logit_diff"] for r in rows])),
               "fastv_keepall_identical": fv_ok, "by_task": by_task,
+              # what the checkpoint's generation_config would add on top of greedy decoding; both
+              # our path and the stock reference ignore it (adapters.greedy_generation_config)
+              "checkpoint_generation_config_ignored": ad.generation_config_overrides(),
               "pass": bool(top1 >= TOP1_MIN and ans >= ANSWER_MIN and fv_ok), "rows": rows}
     out = Path(args.out) if args.out else paths["results_dir"] / "exp0_identity" / f"{args.model}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
