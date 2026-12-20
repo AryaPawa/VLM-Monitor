@@ -33,6 +33,7 @@ from cra.utils.logging import log
 from cra.utils.seeding import seed_everything, stable_int
 
 MAX_ERROR_RATE = 0.02
+STALE_TMP_S = 600  # a chunk takes seconds to write; older tmp files belong to a killed writer
 
 
 def cell_name(cell: dict) -> str:
@@ -125,7 +126,7 @@ class Worker:
             obj_tokens = float(cov.sum())
 
         gen_probs = g.token_probs
-        content_probs = [p for t, p in zip(g.token_ids, gen_probs) if t not in ad.eos_ids] or gen_probs[:1]
+        content_probs = [p for t, p in zip(g.token_ids, gen_probs, strict=True) if t not in ad.eos_ids] or gen_probs[:1]
         rec = {
             "item_id": item.item_id, "task": task, "cluster_id": item.cluster_id, "model": self.model_key,
             "operator": operator, "budget": budget, "question": item.question, "gold": item.answers,
@@ -181,7 +182,8 @@ class Worker:
     def run_cell(self, cell: dict, items: list[Item], extras_ids: set[str], limit: int | None, max_chunks: int | None) -> dict:
         name = cell_name(cell)
         store = ChunkStore(self.results_dir / self.model_key / name)
-        removed = store.cleanup_tmp(self.shard)  # own files only: other shards are live
+        # own files only (other shards are live), and only stale ones (a duplicate job of this shard)
+        removed = store.cleanup_tmp(self.shard, min_age_s=STALE_TMP_S)
         done = store.done_ids()
         todo_all = [it for it in items if it.item_id not in done]
         if limit is not None:

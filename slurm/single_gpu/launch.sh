@@ -5,7 +5,9 @@
 #   GPU_FLAGS="-A ACCOUNT -p GPU_PARTITION --gres=gpu:1" CPU_FLAGS="-A ACCOUNT -p CPU_PARTITION" \
 #   MODELS="llava15_7b qwen25vl_7b qwen3vl_8b" NS=4 bash slurm/single_gpu/launch.sh
 # SKIP_VERIFY=1 / SKIP_SMOKE=1 drop those stages (e.g. a model that already passed them).
-# DEP_EXTRA=":123:456" makes the analysis also wait for already-running merge jobs of other models.
+# The G0 analysis needs ALL three models merged. When MODELS is a subset, either pass the job ids of
+# the other models' pending merges (DEP_EXTRA=":123:456") or set SKIP_ANALYSIS=1 and submit
+# slurm/g0_analysis.sbatch yourself once every model is merged.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p logs
@@ -31,5 +33,7 @@ for M in $MODELS; do
   CM=$(sbatch --parsable "${C[@]}" --dependency=afterok$P $K slurm/single_gpu/merge1.sbatch configs/g0.yaml "$M" "$NS")
   D="$D:$CM"; echo "$M g0_shards=${P#:} g0_merge=$CM" | tee -a logs/chain_ids.txt
 done
-A=$(sbatch --parsable "${C[@]}" --dependency=afterok$D $K slurm/g0_analysis.sbatch)
-echo "analysis=$A (models: ${CRA_MODELS:-llava15_7b qwen25vl_7b qwen3vl_8b})" | tee -a logs/chain_ids.txt
+if [[ -z ${SKIP_ANALYSIS:-} ]]; then
+  A=$(sbatch --parsable "${C[@]}" --dependency=afterok$D $K slurm/g0_analysis.sbatch)
+  echo "analysis=$A (models: ${CRA_MODELS:-llava15_7b qwen25vl_7b qwen3vl_8b})" | tee -a logs/chain_ids.txt
+fi

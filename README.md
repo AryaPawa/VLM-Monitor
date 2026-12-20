@@ -104,7 +104,10 @@ GPU_FLAGS="-A <acct> -p <gpu_partition> --gres=gpu:1" CPU_FLAGS="-A <acct> -p <c
   NS=4 MODELS="llava15_7b qwen25vl_7b qwen3vl_8b" bash slurm/single_gpu/launch.sh
 ```
 
-`SKIP_VERIFY=1` / `SKIP_SMOKE=1` skip stages a model already passed. If a merge reports missing
+`SKIP_VERIFY=1` / `SKIP_SMOKE=1` skip stages a model already passed. The analysis job needs all
+three models merged: when `MODELS` is a subset, pass the other models' pending merge job ids as
+`DEP_EXTRA=":<id>:<id>"`, or set `SKIP_ANALYSIS=1` and submit `slurm/g0_analysis.sbatch` once every
+model is merged. If a merge reports missing
 items, its log line `missing_by_shard` names the shard job(s) to resubmit. Before committing the
 pre-registration, `python -m cra.analysis.g0_power --models <models>` counts the failures each G0
 rule needs (labels only, no monitor scores).
@@ -156,6 +159,10 @@ result** (plan target: 17 Dec 2026).
   bound of ΔAUROC is below +0.02 in at least 2 models. **AMBIGUOUS** if only the fusion monitor passes.
 * **P0b**: at 11% budget, on removed-evidence items (≤ 25% of the queried object's tokens survive),
   at least 300 failures and ΔAUROC ≥ +0.05.
+* **What the fusion monitor must beat** is set by `fusion_comparator`: `BEST_OUTPUT` (the single best
+  output signal, as in plan v2) or `M1f_output_fusion` (the same logistic model on the output features
+  alone, which isolates the hidden state's contribution). The committed choice (20 Dec 2026) is
+  `M1f_output_fusion`. Both differences are always reported in `G0_decision.md`.
 * **P3e (secondary)**: does adding discarded-evidence-mass features (M2e) beat fusion by ≥ +0.02 (Holm)?
 * Each model needs at least 900 failures in total; a model below that is flagged as underpowered.
 
@@ -187,12 +194,11 @@ Qwen2.5-VL and Qwen3-VL (including DeepStack and M-RoPE), so the real code paths
 
 ## 8. Verified vs not yet verified
 
-| Verified (CPU, this repository) | Not verified yet (needs the cluster) |
-|---|---|
-| Exactness vs stock HF for all 3 model families (tiny models) | Real 7 to 8B weights (the `exp0_verify` job checks this first) |
-| Attention capture, FastV, operators, token-grid mapping with real processor configs | Download of the Hugging Face datasets: column names follow the dataset cards; loaders stop with a clear error if a column is missing |
-| Resume, sharding, merge, analysis, gate logic | Wall-clock times (logged per cell, so the first hour tells you) |
-| Pinned requirements install on Python 3.12 (wheels exist for every pin) | SLURM directives on your cluster (partition/account/QoS names are passed on the command line) |
+| Verified on the cluster (IU Quartz, H100, 15 Dec 2026) | Verified on CPU (this repository) | Not verified yet |
+|---|---|---|
+| Downloads and manifests (POPE-adv/RePOPE 2,684, GQA 3,000, answerability 2,000 items) | Exactness vs stock HF for all 3 model families (tiny models) | Qwen2.5-VL identity gate with the fixed greedy reference (PR 2) |
+| Identity gate PASS for LLaVA-1.5-7B and Qwen3-VL-8B (prefill logits bit-identical, answers 100%) | Attention capture, FastV, operators, token-grid mapping with real processor configs | LLaVA and Qwen2.5-VL full G0 merges |
+| Full G0 cache + merge for Qwen3-VL-8B (12 cells, 0 errors, 0 missing); about 20 min per 1-GPU shard | Resume, concurrent shards, merge, analysis, gate logic | The analysis on real results (needs all 3 models) |
 
 ## 9. Troubleshooting
 
@@ -201,8 +207,11 @@ Qwen2.5-VL and Qwen3-VL (including DeepStack and M-RoPE), so the real code paths
   `pip install --force-reinstall torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu126`
 * **glibc older than 2.28** (very old OS, wheels refuse to install): use a newer login/compute image or a container.
 * **Compute nodes cannot see `hf_cache/`**: put `HF_HOME` on a shared filesystem (Section 1) and re-run `download_data.sh`.
-* **Identity gate FAILs for one model**: the chain stops. Send `results/exp0_identity/<model>.json` and the log. The plan's fallback is Qwen2.5-VL-3B (`qwen25vl_3b` in `configs/models.yaml`).
+* **Identity gate FAILs for one model**: first check that the mismatches are not decoding settings: the
+  report's `checkpoint_generation_config_ignored` lists what the checkpoint would add (Qwen2.5-VL ships
+  `repetition_penalty: 1.05`); both our path and the reference are plain greedy. Otherwise the chain stops. Send `results/exp0_identity/<model>.json` and the log. The plan's fallback is Qwen2.5-VL-3B (`qwen25vl_3b` in `configs/models.yaml`).
 * **A cell is incomplete at merge**: resubmit `g0_cache.sbatch <model>`; it only runs the missing items.
+  With the single-GPU chain, resubmit the shard(s) named in the merge log's `missing_by_shard`.
 
 ## 10. Layout
 
@@ -213,7 +222,7 @@ cra/data/       downloads, manifests, prompts, answer scoring
 cra/models/     inference adapter (exact stock forward + compression + capture), operators, attention capture, token grid
 cra/runner/     resumable sharded runner, merge, identity gate, accuracy report
 cra/analysis/   metrics, cluster bootstrap, cross-fitting, monitors, DEM features, G0 analysis, gate
-slurm/          sbatch files (1 node x 3 GPUs) + one-shot submit script
+slurm/          sbatch files (1 node x 3 GPUs) + one-shot submit script; single_gpu/ for 1-GPU-per-job clusters
 scripts/        env setup, downloads, GPU check, CPU smoke test
 tests/          tiny models, synthetic data, unit + end-to-end tests
 ```

@@ -20,5 +20,5 @@ trap on_timeout USR1
 python scripts/check_gpu.py
 # run_on_gpus blocks in the `wait` builtin, which the USR1 trap can interrupt
 run_on_gpus "g0_${MODEL}" python -m cra.runner.run_cells --exp "$EXP" --model "$MODEL"
-python -m cra.runner.merge --exp "$EXP" --model "$MODEL"
+python -m cra.runner.merge --exp "$EXP" --model "$MODEL" --num-shards "$CRA_NUM_GPUS"
 echo "[cra] G0 cache complete for $MODEL $(date -Is)"

@@ -16,7 +16,7 @@ import numpy as np
 
 from cra.analysis.bootstrap import StratifiedWeightedAUROC, cluster_weights, summarize_delta
 from cra.analysis.crossfit import dev_mask
-from cra.analysis.dem import DEM_FEATURES, dem_features
+from cra.analysis.dem import dem_features
 from cra.analysis.metrics import augrc, auroc, delong_paired, stratified_auroc, stratified_tpr_at_fpr
 from cra.analysis.monitors import (artifact_features, best_output_baseline, cross_fit_scores, output_feature_matrix,
                                    output_scores, select_on_dev, task_onehot)
@@ -60,8 +60,12 @@ def impute_by_task(s: np.ndarray, tasks: np.ndarray) -> tuple[np.ndarray, int]:
     return s, n
 
 
-def monitor_block(recs, H, y, tasks, clusters, dev, cfg, seed, layer=None, C=None, C_f=None, extra=None):
-    """Fit/choose on dev, cross-fit on main. Returns scores on main + choices."""
+def monitor_block(recs, H, y, tasks, clusters, dev, cfg, seed, layer=None, C=None, C_f=None, C_o=None, extra=None):
+    """Fit/choose on dev, cross-fit on main. Returns scores on main + choices.
+
+    M1f_output_fusion is the control for the fusion monitor: the SAME logistic model on the output
+    features + task alone. M2f - BEST_OUTPUT mixes two gains (combining several confidence
+    features, and the hidden state); M2f - M1f isolates the hidden state's contribution."""
     tasks_t = tuple(sorted(set(TASKS) | set(tasks.tolist())))
     T = task_onehot(recs, tasks_t)
     outF = output_feature_matrix(recs)
@@ -74,8 +78,10 @@ def monitor_block(recs, H, y, tasks, clusters, dev, cfg, seed, layer=None, C=Non
         (layer, C), _, table = select_on_dev(opts, y[dev], clusters[dev], tasks[dev], seed, Cs, n_pca, n_hidden=d)
         f_opts = {"fusion": np.hstack([H[dev][:, layer, :], outF[dev], T[dev]])}
         (_, C_f), _, table_f = select_on_dev(f_opts, y[dev], clusters[dev], tasks[dev], seed, Cs, n_pca, n_hidden=d)
-        choices.update(dev_table_probe=table, dev_table_fusion=table_f)
-    choices.update(layer_index=int(layer), C_probe=float(C), C_fusion=float(C_f))
+        o_opts = {"output_fusion": np.hstack([outF[dev], T[dev]])}
+        (_, C_o), _, table_o = select_on_dev(o_opts, y[dev], clusters[dev], tasks[dev], seed, Cs, None)
+        choices.update(dev_table_probe=table, dev_table_fusion=table_f, dev_table_output_fusion=table_o)
+    choices.update(layer_index=int(layer), C_probe=float(C), C_fusion=float(C_f), C_output_fusion=float(C_o))
     main = ~dev
     Xp = np.hstack([H[:, layer, :], T])
     Xf = np.hstack([H[:, layer, :], outF, T])
@@ -83,6 +89,8 @@ def monitor_block(recs, H, y, tasks, clusters, dev, cfg, seed, layer=None, C=Non
     sc = {}
     sc["M2_probe"], folds = cross_fit_scores(Xp[main], y[main], clusters[main], tasks[main], k, seed, C, n_pca, d)
     sc["M2f_fusion"], _ = cross_fit_scores(Xf[main], y[main], clusters[main], tasks[main], k, seed, C_f, n_pca, d)
+    Xo = np.hstack([outF, T])
+    sc["M1f_output_fusion"], _ = cross_fit_scores(Xo[main], y[main], clusters[main], tasks[main], k, seed, C_o, None)
     sc["ART_artifact"], _ = cross_fit_scores(Xa[main], y[main], clusters[main], tasks[main], k, seed, 1.0, None)
     if extra is not None:
         Xe = np.hstack([Xf, extra])
@@ -145,18 +153,22 @@ def run_g0a(cells: dict[str, Cell], exp: dict, pre: dict, seed: int) -> tuple[di
         if not np.isnan(s[main]).any():
             scores[f"out:{name}"] = s[main]
     summary = summarize_scores(ym, scores, tm)
-    pairs = [("M2f_fusion", "BEST_OUTPUT"), ("M2_probe", "BEST_OUTPUT"), ("BEST_OUTPUT", "ART_artifact")]
-    boot, draws = paired_bootstrap(ym, {k: scores[k] for k in ("BEST_OUTPUT", "M2_probe", "M2f_fusion", "ART_artifact")},
+    pairs = [("M2f_fusion", "BEST_OUTPUT"), ("M2_probe", "BEST_OUTPUT"), ("BEST_OUTPUT", "ART_artifact"),
+             ("M2f_fusion", "M1f_output_fusion"), ("M1f_output_fusion", "BEST_OUTPUT")]
+    boot, draws = paired_bootstrap(ym, {k: scores[k] for k in ("BEST_OUTPUT", "M2_probe", "M2f_fusion", "ART_artifact",
+                                                                "M1f_output_fusion")},
                                    tm, cm, pairs, int(pre["n_boot"]), seed)
     delong = {str(t): delong_paired(ym[tm == t], scores["M2f_fusion"][tm == t], scores["BEST_OUTPUT"][tm == t])
               for t in np.unique(tm)}
     tpr_gain = {m: summary[m]["tpr_at_10fpr"] - summary["BEST_OUTPUT"]["tpr_at_10fpr"] for m in ("M2f_fusion", "M2_probe")}
+    tpr_gain["M2f_fusion_vs_output_fusion"] = (summary["M2f_fusion"]["tpr_at_10fpr"]
+                                               - summary["M1f_output_fusion"]["tpr_at_10fpr"])
 
     # M1b subset: self-consistency and P(True) on the fixed subset (main split items only)
     sub = np.array([("sc_agree" in r) for r in recs]) & main
     m1b = {}
     if sub.sum() > 50:
-        rs = [r for r, s in zip(recs, sub) if s]
+        rs = [r for r, s in zip(recs, sub, strict=True) if s]
         ys = y[sub]
         ts = tasks[sub]
         idx_main = np.flatnonzero(main)
@@ -192,7 +204,7 @@ def run_g0b(cells: dict[str, Cell], exp: dict, pre: dict, seed: int, choices: di
                and c["operator"] in pre["g0b_operators"]]
     full_by_task = {c["task"]: cells[cell_name(c)] for c in exp["cells"] if c["operator"] == "identity" and float(c["budget"]) == 1.0}
     pooled = {k: [] for k in ("y", "strata", "tasks", "clusters", "kept", "BEST_OUTPUT", "M2_probe", "M2f_fusion",
-                              "M2e_erasure_aware", "DEM_l0")}
+                              "M2e_erasure_aware", "DEM_l0", "M1f_output_fusion")}
     per_cell = {}
     for op in pre["g0b_operators"]:
         cs = [c for c in b_cells if c["operator"] == op]
@@ -226,9 +238,10 @@ def run_g0b(cells: dict[str, Cell], exp: dict, pre: dict, seed: int, choices: di
         best_out, choice = best_output_baseline(output_scores(recs), y, tasks, dev)
         best_out, _ = impute_by_task(best_out, tasks)
         sc, _, _ = monitor_block(recs, H, y, tasks, clusters, dev, pre, seed, layer=choices["layer_index"],
-                                 C=choices["C_probe"], C_f=choices["C_fusion"], extra=D)
+                                 C=choices["C_probe"], C_f=choices["C_fusion"], C_o=choices["C_output_fusion"],
+                                 extra=D)
         main = ~dev
-        rm = [r for r, m in zip(recs, main) if m]
+        rm = [r for r, m in zip(recs, main, strict=True) if m]
         kept = np.array([r.get("obj_kept_frac", np.nan) if r.get("obj_kept_frac") is not None else np.nan for r in rm], float)
         scores_main = {"BEST_OUTPUT": best_out[main], **sc, "DEM_l0": D[main][:, 0]}
         per_cell[op] = {"all_items": summarize_scores(y[main], scores_main, tasks[main]),
@@ -239,7 +252,7 @@ def run_g0b(cells: dict[str, Cell], exp: dict, pre: dict, seed: int, choices: di
         pooled["clusters"].append(clusters[main])
         pooled["tasks"].append(tasks[main])
         pooled["kept"].append(kept)
-        for k in ("BEST_OUTPUT", "M2_probe", "M2f_fusion", "M2e_erasure_aware", "DEM_l0"):
+        for k in ("BEST_OUTPUT", "M2_probe", "M2f_fusion", "M2e_erasure_aware", "DEM_l0", "M1f_output_fusion"):
             pooled[k].append(scores_main[k])
     if not pooled["y"]:
         return {"status": "no G0b cells found"}, {}
@@ -247,7 +260,8 @@ def run_g0b(cells: dict[str, Cell], exp: dict, pre: dict, seed: int, choices: di
     thr = float(pre["removed_evidence_max_kept_frac"])
     rem = ~np.isnan(P["kept"]) & (P["kept"] <= thr)
     y, strata, clusters = P["y"][rem], P["strata"][rem], P["clusters"][rem]
-    scores = {k: P[k][rem] for k in ("BEST_OUTPUT", "M2_probe", "M2f_fusion", "M2e_erasure_aware", "DEM_l0")}
+    scores = {k: P[k][rem] for k in ("BEST_OUTPUT", "M2_probe", "M2f_fusion", "M2e_erasure_aware", "DEM_l0",
+                                     "M1f_output_fusion")}
     res = {"per_cell_all_items": per_cell, "removed_evidence_threshold": thr,
            "n_removed_evidence_items": int(rem.sum()), "n_removed_evidence_failures": int(y.sum()),
            "by_operator_counts": {str(o): {"items": int((strata == o).sum()), "failures": int(y[strata == o].sum())}
@@ -256,7 +270,8 @@ def run_g0b(cells: dict[str, Cell], exp: dict, pre: dict, seed: int, choices: di
     if y.sum() >= 10 and (1 - y).sum() >= 10:
         res["summary"] = summarize_scores(y, scores, strata)
         primary = [("M2f_fusion", "BEST_OUTPUT"), ("M2_probe", "BEST_OUTPUT")]
-        secondary = [("M2e_erasure_aware", "M2f_fusion"), ("M2e_erasure_aware", "BEST_OUTPUT"), ("DEM_l0", "BEST_OUTPUT")]
+        secondary = [("M2e_erasure_aware", "M2f_fusion"), ("M2e_erasure_aware", "BEST_OUTPUT"), ("DEM_l0", "BEST_OUTPUT"),
+                     ("M2f_fusion", "M1f_output_fusion")]
         res["bootstrap"], draws = paired_bootstrap(y, scores, strata, clusters, primary + secondary, int(pre["n_boot"]),
                                                    seed + 2, resample_strata=P["tasks"][rem])
         zero = (P["kept"][rem] == 0)
