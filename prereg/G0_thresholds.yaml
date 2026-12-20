@@ -15,8 +15,8 @@ min_failures_per_model: 900 # below this, G0a is reported as underpowered
 #   M1f_output_fusion the same logistic model on the output features alone; this isolates what the
 #                     hidden state adds (fusion vs BEST_OUTPUT also credits combining confidence features)
 # Both differences are always computed and reported; this key only says which one the rule uses.
-# Decide before scoring (open question for arya and the PI, 20 Dec 2026).
-fusion_comparator: BEST_OUTPUT
+# Chosen by arya on 20 Dec 2026, before any monitor was scored: the stricter control.
+fusion_comparator: M1f_output_fusion
 
 # P0a (full budget)
 p0a_min_delta: 0.03         # point estimate of stratified dAUROC (monitor - best output baseline)

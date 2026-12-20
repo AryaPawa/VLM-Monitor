@@ -161,8 +161,8 @@ result** (plan target: 17 Dec 2026).
   at least 300 failures and ΔAUROC ≥ +0.05.
 * **What the fusion monitor must beat** is set by `fusion_comparator`: `BEST_OUTPUT` (the single best
   output signal, as in plan v2) or `M1f_output_fusion` (the same logistic model on the output features
-  alone, which isolates the hidden state's contribution). Both differences are always reported in
-  `G0_decision.md`; choose before scoring.
+  alone, which isolates the hidden state's contribution). The committed choice (20 Dec 2026) is
+  `M1f_output_fusion`. Both differences are always reported in `G0_decision.md`.
 * **P3e (secondary)**: does adding discarded-evidence-mass features (M2e) beat fusion by ≥ +0.02 (Holm)?
 * Each model needs at least 900 failures in total; a model below that is flagged as underpowered.
 

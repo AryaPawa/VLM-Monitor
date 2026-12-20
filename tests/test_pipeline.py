@@ -66,7 +66,16 @@ def test_g0_gate_recovers_planted_effect(tmp_path, effect, expect):
     for m in ["mA", "mB", "mC"]:
         run("cra.analysis.g0", "--exp", "configs/g0.yaml", "--model", m, "--results-dir", str(tmp_path),
             "--n-boot", "200")
-    run("cra.analysis.gate", "--exp", "configs/g0.yaml", "--models", "mA", "mB", "mC", "--results-dir", str(tmp_path))
+    import re
+
+    def prereg(comp):  # the committed thresholds with an explicit fusion comparator
+        txt = re.sub(r"(?m)^fusion_comparator: .*$", f"fusion_comparator: {comp}",
+                     (REPO / "prereg/G0_thresholds.yaml").read_text())
+        (tmp_path / f"prereg_{comp}.yaml").write_text(txt)
+        return str(tmp_path / f"prereg_{comp}.yaml")
+
+    run("cra.analysis.gate", "--exp", "configs/g0.yaml", "--models", "mA", "mB", "mC", "--results-dir", str(tmp_path),
+        "--prereg", prereg("BEST_OUTPUT"))
     d = json.loads((tmp_path / "analysis" / "G0_decision.json").read_text())
     assert d["P0a"]["status"].split(" ")[0] in expect, d["P0a"]["status"]
     rows = d["P0a"]["per_model"].values()
@@ -76,12 +85,9 @@ def test_g0_gate_recovers_planted_effect(tmp_path, effect, expect):
         assert all(m["fusion_minus_output_fusion"] > 0.02 for m in rows)
     else:
         assert all(abs(m["fusion_minus_output_fusion"]) < 0.03 for m in rows)
-    # the stricter comparator runs end to end and is recorded
-    pre = (REPO / "prereg/G0_thresholds.yaml").read_text().replace(
-        "fusion_comparator: BEST_OUTPUT", "fusion_comparator: M1f_output_fusion")
-    (tmp_path / "prereg_strict.yaml").write_text(pre)
+    # the stricter comparator (the committed choice) runs end to end and is recorded
     run("cra.analysis.gate", "--exp", "configs/g0.yaml", "--models", "mA", "mB", "mC", "--results-dir", str(tmp_path),
-        "--prereg", str(tmp_path / "prereg_strict.yaml"))
+        "--prereg", prereg("M1f_output_fusion"))
     d2 = json.loads((tmp_path / "analysis" / "G0_decision.json").read_text())
     assert d2["fusion_comparator"] == "M1f_output_fusion"
     for m, r in d2["P0a"]["per_model"].items():

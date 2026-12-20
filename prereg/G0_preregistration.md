@@ -34,7 +34,9 @@ token prob, min answer-token prob, mean token log-prob, first-token entropy, yes
 logistic model on all output features + task, without the hidden state. Its difference to
 M2f is what the hidden state adds; M2f minus the best single output signal also credits the
 combination of several confidence features. `fusion_comparator` in the thresholds file says
-which of the two the decision rule uses; both are always reported. M1b (secondary): K=5 self-consistency
+which of the two the decision rule uses; both are always reported. Chosen 20 Dec 2026, before any
+monitor was scored: M1f (fusion must beat output-only fusion, so a pass means the hidden state adds
+information). M1b (secondary): K=5 self-consistency
 (T=0.7, top-p 0.95) and P(True) on a fixed 1,000-item subset. Artifact baseline: task, answer
 polarity, answer and prompt lengths, token count.
 
@@ -46,7 +48,8 @@ clusters resampled within each task), one-sided p = share of resampled deltas <=
 over the 3 models. DeLong per task is reported as a check only.
 
 ## Decision rule
-* P0a GO: in >= 2 of 3 models, Holm p < 0.05, point dAUROC >= +0.03 and TPR@10%FPR gain >= +5 pp.
+* P0a GO: in >= 2 of 3 models, Holm p < 0.05, point dAUROC >= +0.03 and TPR@10%FPR gain >= +5 pp
+  (probe vs the best output signal; fusion vs output-only fusion, per `fusion_comparator`).
   "Probe" passes -> GO; only "fusion" passes -> AMBIGUOUS (fusion becomes the primary monitor).
 * P0a NO-GO: one-sided upper 95% bound < +0.02 in >= 2 models -> switch to framing F1.
 * P0b GO: in >= 2 of 3 models, >= 300 removed-evidence failures, Holm p < 0.05, point >= +0.05.
