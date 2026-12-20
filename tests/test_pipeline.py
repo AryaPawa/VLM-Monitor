@@ -62,12 +62,38 @@ def _fake(root: Path, effect: bool, dem: bool = False):
 @pytest.mark.parametrize("effect,expect", [(True, ("GO", "AMBIGUOUS")), (False, ("NO-GO",))])
 def test_g0_gate_recovers_planted_effect(tmp_path, effect, expect):
     """Planted hidden-state signal -> GO (or AMBIGUOUS at this small n); none -> NO-GO."""
-    exp = _fake(tmp_path, effect)
+    _fake(tmp_path, effect)
     for m in ["mA", "mB", "mC"]:
         run("cra.analysis.g0", "--exp", "configs/g0.yaml", "--model", m, "--results-dir", str(tmp_path),
             "--n-boot", "200")
     run("cra.analysis.gate", "--exp", "configs/g0.yaml", "--models", "mA", "mB", "mC", "--results-dir", str(tmp_path))
     d = json.loads((tmp_path / "analysis" / "G0_decision.json").read_text())
     assert d["P0a"]["status"].split(" ")[0] in expect, d["P0a"]["status"]
+    rows = d["P0a"]["per_model"].values()
     if effect:
-        assert sum(m["fusion_pass"] for m in d["P0a"]["per_model"].values()) >= 2
+        assert sum(m["fusion_pass"] for m in rows) >= 2
+        # the planted signal lives only in the hidden state: fusion must beat output-only fusion
+        assert all(m["fusion_minus_output_fusion"] > 0.02 for m in rows)
+    else:
+        assert all(abs(m["fusion_minus_output_fusion"]) < 0.03 for m in rows)
+    # the stricter comparator runs end to end and is recorded
+    pre = (REPO / "prereg/G0_thresholds.yaml").read_text().replace(
+        "fusion_comparator: BEST_OUTPUT", "fusion_comparator: M1f_output_fusion")
+    (tmp_path / "prereg_strict.yaml").write_text(pre)
+    run("cra.analysis.gate", "--exp", "configs/g0.yaml", "--models", "mA", "mB", "mC", "--results-dir", str(tmp_path),
+        "--prereg", str(tmp_path / "prereg_strict.yaml"))
+    d2 = json.loads((tmp_path / "analysis" / "G0_decision.json").read_text())
+    assert d2["fusion_comparator"] == "M1f_output_fusion"
+    for m, r in d2["P0a"]["per_model"].items():
+        assert r["fusion_delta"] == d["P0a"]["per_model"][m]["fusion_minus_output_fusion"]
+
+
+def test_g0_power_counts_from_labels(tmp_path):
+    _fake(tmp_path, effect=True)
+    run("cra.analysis.g0_power", "--models", "mA", "missing_model", "--results-dir", str(tmp_path))
+    res = json.loads((tmp_path / "analysis" / "g0_power.json").read_text())
+    a = res["mA"]
+    assert a["g0a_failures_main_total"] == sum(v["failures_main"] for v in a["g0a"].values())
+    assert set(a["g0b"]) == {"pool", "fastv", "random"} and all(set(v) == {"pope_adv"} for v in a["g0b"].values())
+    assert a["g0b_removed_evidence_failures_pooled"] > 0
+    assert res["missing_model"]["g0a"]["gqa"] == "not merged" and not res["missing_model"]["g0b_powered"]

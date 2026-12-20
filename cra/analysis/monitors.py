@@ -53,7 +53,7 @@ def output_scores(recs: list[dict]) -> dict[str, np.ndarray]:
 
 def output_feature_matrix(recs: list[dict]) -> np.ndarray:
     cols = []
-    for name, s in output_scores(recs).items():
+    for s in output_scores(recs).values():
         miss = np.isnan(s)
         cols.append(np.where(miss, 0.0, s))
         cols.append(miss.astype(float))

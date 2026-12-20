@@ -165,7 +165,7 @@ class VLMAdapter:
         self.dtype = self.embed.weight.dtype
         self.image_token_id = getattr(cfg, "image_token_id", None)
         if self.image_token_id is None:
-            self.image_token_id = getattr(cfg, "image_token_index")
+            self.image_token_id = cfg.image_token_index
         self.tokenizer = processor.tokenizer
         self.eos_ids = self._eos_ids()
         self.yes_ids, self.no_ids = self._yes_no_ids()

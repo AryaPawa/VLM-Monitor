@@ -96,7 +96,7 @@ def augrc(y, s) -> float:
     # average over ties so the metric does not depend on arbitrary tie order
     ss = s[order]
     _, idx, counts = np.unique(ss, return_index=True, return_counts=True)
-    for i0, c in zip(idx, counts):
+    for i0, c in zip(idx, counts, strict=True):
         if c > 1:
             ys[i0 : i0 + c] = ys[i0 : i0 + c].mean()
     return float(np.mean(np.cumsum(ys) / n))

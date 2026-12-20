@@ -1,5 +1,3 @@
-import json
-
 import numpy as np
 import pytest
 
@@ -108,3 +106,18 @@ def test_concurrent_shards_do_not_interfere(tmp_path):
     assert [p.exitcode for p in procs] == [0, 0, 0]
     st = ChunkStore(cell)
     assert len(st.done_ids()) == 2 * 60 * 4
+
+
+def test_cleanup_spares_fresh_files_of_a_duplicate_job(tmp_path):
+    import os
+    import time
+
+    st = ChunkStore(tmp_path / "cell")
+    old = st.chunk_dir / "chunk-00000000000000000001-s03-dead.tmp.npz"
+    new = st.chunk_dir / "chunk-00000000000000000002-s03-live.tmp.npz"
+    old.write_bytes(b"x")
+    new.write_bytes(b"x")
+    t = time.time() - 3600
+    os.utime(old, (t, t))
+    assert st.cleanup_tmp(shard=3, min_age_s=600) == 1
+    assert not old.exists() and new.exists()

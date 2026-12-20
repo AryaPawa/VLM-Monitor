@@ -92,7 +92,7 @@ class ChunkStore:
                 arrays = {k: z[k] for k in z.files}
             yield recs, arrays
 
-    def cleanup_tmp(self, shard: int | None = None) -> int:
+    def cleanup_tmp(self, shard: int | None = None, min_age_s: float = 0.0) -> int:
         """Remove files left by a KILLED writer. Returns the number removed.
 
         Shards of one cell run concurrently (one SLURM job per GPU), so a shard must only touch
@@ -101,9 +101,20 @@ class ChunkStore:
         shard 2 on 15 Dec (FileNotFoundError in _fsync_file) and can silently drop a chunk.
         With `shard` given, only files tagged "-sNN-" for that shard are removed (a rerun of the
         same shard index is the only writer that can own them). shard=None removes everything
-        and is only safe when no other writer can be running on this cell."""
+        and is only safe when no other writer can be running on this cell.
+        min_age_s > 0 also spares files modified in the last min_age_s seconds, in case a second
+        job with the same shard index is still writing (a leftover file is harmless: it is never
+        counted as committed)."""
         tag = None if shard is None else f"-s{int(shard):02d}-"
-        mine = lambda p: tag is None or tag in p.name
+        now = time.time()
+
+        def mine(p: Path) -> bool:
+            if tag is not None and tag not in p.name:
+                return False
+            try:
+                return now - p.stat().st_mtime >= min_age_s
+            except FileNotFoundError:
+                return False
         n = 0
         for p in self.chunk_dir.glob("*.tmp*"):
             if not mine(p):

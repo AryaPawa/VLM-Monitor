@@ -42,10 +42,13 @@ def model_power(results_dir: Path, model: str, exp: dict, pre: dict) -> dict:
         if not (is_a or is_b):
             continue
         if recs is None:
-            (out["g0a"] if is_a else out["g0b"])[cell_name(c)] = "not merged"
+            if is_a:
+                out["g0a"][c["task"]] = "not merged"
+            else:
+                out["g0b"].setdefault(c["operator"], {})[c["task"]] = "not merged"
             continue
         main = ~dev_mask([r["cluster_id"] for r in recs], frac, seed)
-        rm = [r for r, m in zip(recs, main) if m]
+        rm = [r for r, m in zip(recs, main, strict=True) if m]
         if is_a:
             f = int(sum(r["failure"] for r in rm))
             n_fail_a += f
@@ -58,11 +61,11 @@ def model_power(results_dir: Path, model: str, exp: dict, pre: dict) -> dict:
                 "items_main": len(rm), "with_object_mask": int((~np.isnan(kept)).sum()),
                 "removed_evidence_items": int(rem.sum()), "removed_evidence_failures": int(y[rem].sum()),
                 "removed_evidence_successes": int((1 - y[rem]).sum())}
-    out["g0a"]["failures_main_total"] = n_fail_a
-    out["g0a"]["min_failures_per_model"] = int(pre["min_failures_per_model"])
-    out["g0a"]["powered"] = n_fail_a >= int(pre["min_failures_per_model"])
-    pooled = sum(v.get("removed_evidence_failures", 0) for op in out["g0b"].values() if isinstance(op, dict)
-                 for v in op.values())
+    out["g0a_failures_main_total"] = n_fail_a
+    out["min_failures_per_model"] = int(pre["min_failures_per_model"])
+    out["g0a_powered"] = n_fail_a >= int(pre["min_failures_per_model"])
+    pooled = sum(v["removed_evidence_failures"] for op in out["g0b"].values() for v in op.values()
+                 if isinstance(v, dict))
     out["g0b_removed_evidence_failures_pooled"] = int(pooled)
     out["p0b_min_failures"] = int(pre["p0b_min_failures"])
     out["g0b_powered"] = pooled >= int(pre["p0b_min_failures"])

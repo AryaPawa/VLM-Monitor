@@ -30,7 +30,11 @@ Final-prompt-token hidden state at layers {L/2, 5L/8, 3L/4, L}. Probe = standard
 columns only: in the fusion (M2f) and erasure-aware (M2e) monitors the output, task and DEM
 features are standardised and enter the logistic regression unreduced. Output baselines: first
 token prob, min answer-token prob, mean token log-prob, first-token entropy, yes/no margin
-(POPE); the best per task is chosen on the dev split. M1b (secondary): K=5 self-consistency
+(POPE); the best per task is chosen on the dev split. Output-only fusion (M1f): the same
+logistic model on all output features + task, without the hidden state. Its difference to
+M2f is what the hidden state adds; M2f minus the best single output signal also credits the
+combination of several confidence features. `fusion_comparator` in the thresholds file says
+which of the two the decision rule uses; both are always reported. M1b (secondary): K=5 self-consistency
 (T=0.7, top-p 0.95) and P(True) on a fixed 1,000-item subset. Artifact baseline: task, answer
 polarity, answer and prompt lengths, token count.
 
