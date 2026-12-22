@@ -37,15 +37,24 @@ def test_runner_kill_resume_merge(tmp_path, family):
     run("cra.runner.merge", "--exp", exp, "--model", f"tiny_{family}", "--data-dir", str(data),
         "--results-dir", str(res))
     cells = load_yaml(REPO / exp)["cells"]
-    for c in cells:
-        from cra.runner.run_cells import cell_name
+    from cra.runner.run_cells import cell_name
 
+    for c in cells:
+        if c.get("models") and f"tiny_{family}" not in c["models"]:
+            assert not (res / f"tiny_{family}" / cell_name(c)).exists()  # cells restricted to other models
+            continue
         mdir = res / f"tiny_{family}" / cell_name(c) / "merged"
         summary = json.loads((mdir / "summary.json").read_text())
         assert summary["n_missing"] == 0 and summary["n_duplicates_skipped"] == 0 and summary["n_errors"] == 0, summary
         recs = [json.loads(l) for l in open(mdir / "records.jsonl")]
         assert len(recs) == 10 and len({r["item_id"] for r in recs}) == 10
         assert all(r.get("error") in (None, "") for r in recs)
+        assert all(r["silent_failure"] == int(r["failure"] and r["failure_type"] != "abst") for r in recs)
+        if c["task"] == "textvqa":
+            assert all(0.0 <= r["soft_acc"] <= 1.0 and r["correct"] == (r["soft_acc"] >= 0.5) for r in recs)
+        if c["task"] == "pope_adv":
+            yes = [r for r in recs if np.isfinite(r["obj_kept_frac"])]
+            assert yes and all(abs(r["obj_tokens_left"] - r["obj_kept_frac"] * r["obj_area_tokens"]) < 1e-6 for r in yes)
         arr = np.load(mdir / "arrays.npz")
         assert arr["hid_last"].shape[0] == 10 and np.isfinite(arr["hid_last"].astype(np.float32)).all()
 

@@ -132,6 +132,11 @@ class Worker:
             "operator": operator, "budget": budget, "question": item.question, "gold": item.answers,
             "answerable": item.answerable, "pred": g.text, "pred_norm": sc.pred_norm, "correct": bool(sc.correct),
             "abstained": bool(sc.abstained), "failure": int(sc.failure), "failure_type": sc.failure_type,
+            # a failure the model did not announce: abstentions ("unanswerable") are visible in the output,
+            # so undetected-failure metrics (pU) count only these (G0 labels showed Qwen3-VL abstaining on
+            # 62-75% of answerable items at 11%)
+            "silent_failure": int(sc.failure and sc.failure_type != "abst"),
+            "soft_acc": sc.soft_acc,
             "first_top_prob": g.first_top_prob, "first_entropy": g.first_entropy,
             "first_tok_prob": gen_probs[0] if gen_probs else float("nan"),
             "min_tok_prob": float(min(content_probs)) if content_probs else float("nan"),
@@ -141,6 +146,9 @@ class Worker:
             "n_vis_full": int(n_vis), "n_vis_kept": int(g.n_vis_kept), "seq_len": int(g.seq_len),
             "prefill_ms": g.prefill_ms, "encode_ms": enc.encode_ms, "n_forwards": g.n_forwards,
             "obj_kept_frac": obj_kept, "obj_area_tokens": obj_tokens,
+            # absolute evidence left: object tokens that survive (G0 labels: the miss rate tracks this
+            # count, not the fraction); for `resolution` it is the object's area on the reduced grid
+            "obj_tokens_left": obj_kept * obj_tokens if np.isfinite(obj_kept) and np.isfinite(obj_tokens) else float("nan"),
             "has_answer_hidden": g.hidden_ans is not None, "grid": list(enc.grid),
             "meta": {k: v for k, v in (item.meta or {}).items() if k in ("object", "polarity", "state", "config", "answer_type", "mask_status", "relabelled")},
             "error": None,

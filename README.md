@@ -166,6 +166,34 @@ result** (plan target: 17 Dec 2026).
 * **P3e (secondary)**: does adding discarded-evidence-mass features (M2e) beat fusion by ≥ +0.02 (Holm)?
 * Each model needs at least 900 failures in total; a model below that is flagged as underpowered.
 
+## 6b. Exp 1: the compression frontier cache (`configs/exp1.yaml`)
+
+Exp 1 caches every configuration that Exps 2 to 4 analyse on CPU. Per model and task there are 15
+configurations: random, pooling, DivPrune and FastV at 50 / 25 / 11% of the visual tokens, two lower
+input resolutions (25% and 11% of the image area), and the full budget. The tasks are POPE-adversarial,
+GQA, the answerability set, and TextVQA (validation, 2,000 questions, VQA accuracy ≥ 0.5 counts as correct).
+
+* **Resolution runs on the Qwen models only.** LLaVA-1.5 resizes every image to 336 px, so a smaller input
+  still gives 576 tokens: it loses detail but saves nothing, so it is not a compression setting there.
+  LLaVA therefore has 13 configurations per task.
+* **G0 cells are reused, not recomputed.** The 12 G0 cells (full budget, and pooling, FastV and random at 11%,
+  on POPE, GQA and answerability) are computed identically in Exp 1. `python -m cra.runner.reuse_cells --src
+  configs/g0.yaml --dst configs/exp1.yaml --model M` copies their committed chunks, using hard links. It
+  refuses any cell whose prompt, decoding, captured layers, FastV layer or seed differ.
+* **New record fields**: `silent_failure` (a failure the model did not announce; an "unanswerable" answer
+  is visible, so undetected-failure metrics count only silent failures), `obj_tokens_left` (object tokens
+  that survive compression: the G0 labels showed the miss rate follows this count, not the kept fraction)
+  and `soft_acc` (TextVQA's VQA accuracy). Reused G0 records get the same fields.
+
+```bash
+python -m cra.data.download --only textvqa          # login node, once (~1 GB of parquet shards)
+GPU_FLAGS="-A r02230 -p h100-single --gres=gpu:1" CPU_FLAGS="-A r02230 -p general" \
+  bash slurm/single_gpu/launch_exp1.sh               # per model: reuse -> smoke shards -> smoke merge -> shards -> merge
+```
+
+The chain writes `results/exp1/<model>/<cell>/merged/` and `results/exp1/analysis/exp0_accuracy.md`.
+Rerunning it resumes every stage.
+
 ## 7. Tests (CPU, no downloads)
 
 ```bash
@@ -194,11 +222,11 @@ Qwen2.5-VL and Qwen3-VL (including DeepStack and M-RoPE), so the real code paths
 
 ## 8. Verified vs not yet verified
 
-| Verified on the cluster (IU Quartz, H100, 15 Dec 2026) | Verified on CPU (this repository) | Not verified yet |
+| Verified on the cluster (IU Quartz, H100, 15 to 20 Dec 2026) | Verified on CPU (this repository) | Not verified yet |
 |---|---|---|
-| Downloads and manifests (POPE-adv/RePOPE 2,684, GQA 3,000, answerability 2,000 items) | Exactness vs stock HF for all 3 model families (tiny models) | Qwen2.5-VL identity gate with the fixed greedy reference (PR 2) |
-| Identity gate PASS for LLaVA-1.5-7B and Qwen3-VL-8B (prefill logits bit-identical, answers 100%) | Attention capture, FastV, operators, token-grid mapping with real processor configs | LLaVA and Qwen2.5-VL full G0 merges |
-| Full G0 cache + merge for Qwen3-VL-8B (12 cells, 0 errors, 0 missing); about 20 min per 1-GPU shard | Resume, concurrent shards, merge, analysis, gate logic | The analysis on real results (needs all 3 models) |
+| Downloads and manifests (POPE-adv/RePOPE 2,684, GQA 3,000, answerability 2,000 items) | Exactness vs stock HF for all 3 model families (tiny models) | The G0 analysis on real results |
+| Identity gate PASS for all three models (prefill logits identical, answers 100%; Qwen2.5-VL after PR 2) | Attention capture, FastV, operators, token-grid mapping with real processor configs | TextVQA download (`lmms-lab/textvqa` parquet schema) |
+| Full G0 cache + merge for all three models (36 cells, 0 errors, 0 missing); about 20 min per 1-GPU shard | Resume, concurrent shards, merge, analysis, gate logic, reuse of G0 cells in Exp 1 | Exp 1 on real models (DivPrune, resolution and TextVQA run on CPU tiny models only) |
 
 ## 9. Troubleshooting
 
