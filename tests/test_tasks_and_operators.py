@@ -71,6 +71,19 @@ def test_divprune_picks_one_per_cluster():
     assert sorted((idx // 5).tolist()) == [0, 1, 2, 3]
 
 
+def test_divprune_never_picks_a_token_twice():
+    # many identical tokens (e.g. a flat region): once the distinct ones are used up, every remaining
+    # distance is 0 and the greedy step used to return an already-picked index
+    torch.manual_seed(0)
+    x = torch.randn(64, 16)
+    x[20:] = x[20]
+    for k in (21, 40, 64):
+        idx = divprune_indices(x, k)
+        assert len(set(idx.tolist())) == k
+    r = apply_operator("divprune", x, None, torch.arange(64), (8, 8), 0.5, "i")
+    assert r.vis.shape[0] == 32 and len(set(r.kept_orig.tolist())) == 32 and r.resid.sum() == 32
+
+
 def test_fastv_spec_and_identity():
     v = _vis()
     r = apply_operator("fastv", v, None, torch.arange(36), (6, 6), 0.111, "i", K=2)

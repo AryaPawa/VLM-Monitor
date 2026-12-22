@@ -38,7 +38,7 @@ def test_chunkstore_commit_resume_and_tmp_cleanup(tmp_path):
     st.write_chunk(recs, {"x": np.zeros((3, 2))}, shard=0)
     # simulate a writer killed after the npz rename but before the jsonl commit
     (st.chunk_dir / "chunk-99999999999999999999-s01-dead.npz").write_bytes(b"partial")
-    (st.chunk_dir / "chunk-x.tmp.jsonl").write_text("garbage")
+    (st.chunk_dir / "chunk-x.tmp.jsonl").write_text("garbage", encoding="utf-8")
     assert st.done_ids() == {"i0", "i1", "i2"}
     removed = st.cleanup_tmp()
     assert removed == 2
@@ -63,11 +63,11 @@ def test_cleanup_only_touches_own_shard(tmp_path):
     d = st.chunk_dir
     # shard 0 is mid-write: both tmp files exist, the jsonl only half written ...
     (d / "chunk-00000000000000000002-s00-live.tmp.npz").write_bytes(b"npz in flight")
-    (d / "chunk-00000000000000000002-s00-live.tmp.jsonl").write_text('{"item_id": "b"}\n{"item_')
+    (d / "chunk-00000000000000000002-s00-live.tmp.jsonl").write_text('{"item_id": "b"}\n{"item_', encoding="utf-8")
     # ... and another shard-0 chunk sits between its npz rename and its jsonl commit
     (d / "chunk-00000000000000000003-s00-mid.npz").write_bytes(b"renamed npz")
     # files of a killed shard-1 writer
-    (d / "chunk-00000000000000000004-s01-dead.tmp.jsonl").write_text("x")
+    (d / "chunk-00000000000000000004-s01-dead.tmp.jsonl").write_text("x", encoding="utf-8")
     (d / "chunk-00000000000000000005-s01-dead.npz").write_bytes(b"x")
     # an in-flight tmp pair is never a committed chunk (and is not parsed)
     assert st.done_ids() == {"a"}

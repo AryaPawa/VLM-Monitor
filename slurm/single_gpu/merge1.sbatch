@@ -13,3 +13,5 @@ EXP=$1; M=$2; N=$3; shift 3
 python -m cra.runner.merge --exp "$EXP" --model "$M" --num-shards "$N" "$@"
 # accuracy report (all models merged so far); the G0 analysis job writes its own for configs/g0.yaml
 if [[ $EXP != *g0.yaml ]]; then python -m cra.runner.exp0_report --exp "$EXP" --models "$M"; fi
+# Exp 1: frontier tables (records only: accuracy, token fraction, failure mix per configuration)
+if [[ $EXP == *exp1.yaml ]]; then python -m cra.analysis.exp1_frontier --exp "$EXP"; fi

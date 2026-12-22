@@ -20,7 +20,7 @@ def main() -> None:
     args = ap.parse_args()
     paths = load_paths()
     lock_path = paths["data_dir"] / "models_lock.json"
-    lock = json.loads(lock_path.read_text()) if lock_path.exists() else {}
+    lock = json.loads(lock_path.read_text(encoding="utf-8")) if lock_path.exists() else {}
     api = HfApi()
     for key in args.models:
         spec = models[key]
@@ -34,7 +34,7 @@ def main() -> None:
         )
         lock[key] = {"hf_id": spec["hf_id"], "requested_revision": rev, "sha": sha, "local_path": local}
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_path.write_text(json.dumps(lock, indent=2))
+        lock_path.write_text(json.dumps(lock, indent=2), encoding="utf-8")
         log("model_download_done", model=key, sha=sha, path=local)
 
 

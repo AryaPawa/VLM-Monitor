@@ -69,7 +69,7 @@ def merge_cell(cell_dir: Path, expected_ids: list[str] | None, num_shards: int |
         "accuracy": float(np.mean([r["correct"] for r in ok])) if ok else None,
         "n_failures": int(sum(r["failure"] for r in ok)),
     }
-    (merged / "summary.json").write_text(json.dumps(summary, indent=2))
+    (merged / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
 
 

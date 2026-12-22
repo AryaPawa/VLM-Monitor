@@ -25,7 +25,8 @@ RAGGED_PREFIX = "rg_"  # ragged arrays: rg_<name> (flat values) and rg_<name>__o
 
 
 def _fsync_file(path: Path) -> None:
-    fd = os.open(path, os.O_RDONLY)
+    # Windows: fsync (_commit) needs a handle opened for writing; POSIX accepts a read-only one
+    fd = os.open(path, os.O_RDWR if os.name == "nt" else os.O_RDONLY)
     try:
         os.fsync(fd)
     finally:

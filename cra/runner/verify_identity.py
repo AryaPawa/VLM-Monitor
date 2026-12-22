@@ -97,7 +97,7 @@ def main() -> None:
               "pass": bool(top1 >= TOP1_MIN and ans >= ANSWER_MIN and fv_ok), "rows": rows}
     out = Path(args.out) if args.out else paths["results_dir"] / "exp0_identity" / f"{args.model}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(report, indent=2))
+    out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     log("identity_check", model=args.model, top1=top1, answers=ans, fastv_keepall_identical=fv_ok,
         passed=report["pass"], report=str(out))
     if not report["pass"]:

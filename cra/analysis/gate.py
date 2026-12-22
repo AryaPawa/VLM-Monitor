@@ -160,11 +160,11 @@ def main() -> None:
         p = results_dir / "analysis" / m / f"g0_{m}.json"
         if not p.exists():
             raise SystemExit(f"missing {p}: run python -m cra.analysis.g0 --model {m}")
-        res[m] = json.loads(p.read_text())
+        res[m] = json.loads(p.read_text(encoding="utf-8"))
     d = decide(res, pre)
     out = results_dir / "analysis"
-    (out / "G0_decision.json").write_text(json.dumps(d, indent=2, default=float))
-    (out / "G0_decision.md").write_text(to_markdown(d))
+    (out / "G0_decision.json").write_text(json.dumps(d, indent=2, default=float), encoding="utf-8")
+    (out / "G0_decision.md").write_text(to_markdown(d), encoding="utf-8")
     print(to_markdown(d))
 
 
