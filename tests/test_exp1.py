@@ -8,9 +8,11 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
+import pytest
 import yaml
+from PIL import Image as PILImage
 
-from cra.data.tasks import Item, score_answer, vqa_accuracy
+from cra.data.tasks import Item, load_manifest, score_answer, vqa_accuracy
 from cra.models.operators import OPERATORS, POOL_FACTORS
 from cra.runner.reuse_cells import cell_settings, copy_cell, derived_fields, reusable_cells
 from cra.runner.run_cells import cell_name
@@ -170,7 +172,6 @@ def test_frontier_derives_fields_missing_from_g0_records(tmp_path):
 def test_encode_cache_encodes_each_image_once_per_task_and_changes_nothing(tmp_path, monkeypatch):
     import torch
 
-    from cra.data.tasks import load_manifest
     from cra.runner.run_cells import Worker
     from tests.tiny_models import tiny_adapter
 
@@ -209,3 +210,65 @@ def test_merge_stops_the_chain_when_a_smoke_cell_is_broken(tmp_path):
     run("cra.runner.run_cells", *args, "--tiny", "llava", "--device", "cpu")  # under 50 items: the shard itself exits 0
     r = subprocess.run([sys.executable, "-m", "cra.runner.merge", *args], cwd=REPO, capture_output=True, text=True)
     assert r.returncode != 0 and "cells with item errors" in r.stderr
+
+
+def _local_textvqa(root: Path, n: int = 6) -> Path:
+    """A dataset folder like the real one: the card declares three splits, each with its own parquet file."""
+    from datasets import Dataset, Features, Image, Sequence, Value
+
+    feats = Features({"question_id": Value("int64"), "image_id": Value("string"), "question": Value("string"),
+                      "answers": Sequence(Value("string")), "image": Image()})
+    sizes = {"train": 3, "validation": n, "test": 2}
+    for split, k in sizes.items():
+        rows = {"question_id": list(range(k)), "image_id": [f"{split}{i // 2}" for i in range(k)],
+                "question": [f"what is {i}?" for i in range(k)], "answers": [["stop"] * 10] * k,
+                "image": [PILImage.new("RGB", (32, 24), (i, 0, 0)) for i in range(k)]}
+        (root / "data").mkdir(parents=True, exist_ok=True)
+        Dataset.from_dict(rows, features=feats).to_parquet(root / "data" / f"{split}-00000-of-00001.parquet")
+    card = {"dataset_info": {"splits": [{"name": s, "num_bytes": 1, "num_examples": k} for s, k in sizes.items()]},
+            "configs": [{"config_name": "default",
+                         "data_files": [{"split": s, "path": f"data/{s}-*"} for s in sizes]}]}
+    (root / "README.md").write_text("---\n" + yaml.safe_dump(card) + "---\n", encoding="utf-8")
+    return root
+
+
+def test_textvqa_download_when_the_card_declares_more_splits_than_are_loaded(tmp_path, monkeypatch):
+    """Quartz, 22 Dec: ExpectedMoreSplitsError {'train', 'test'}, because only the validation files are fetched."""
+    from cra.data import download
+
+    monkeypatch.setattr(download, "TEXTVQA_HF", str(_local_textvqa(tmp_path / "repo")))
+    monkeypatch.setattr(download, "TEXTVQA_VAL_ROWS", 6)
+    monkeypatch.setattr(download, "TEXTVQA_N", 4)
+    info = download.prepare_textvqa(tmp_path / "data")
+    items = load_manifest(tmp_path / "data" / "manifests" / "textvqa.jsonl")
+    assert info["n_validation"] == 6 and len(items) == 4
+    assert all((tmp_path / "data" / it.image_path).exists() and "validation" in it.image_path for it in items)
+    # the library's row-count check is off, so ours must catch a short download
+    monkeypatch.setattr(download, "TEXTVQA_VAL_ROWS", 7)
+    with pytest.raises(ValueError, match="has 6 rows, expected 7"):
+        download.prepare_textvqa(tmp_path / "data2")
+    assert not (tmp_path / "data2" / "manifests" / "textvqa.jsonl").exists()
+
+
+def test_merge_survives_a_bad_item_that_is_alone_in_its_chunk(tmp_path):
+    """A chunk with only errored items has no hidden size to copy; it must not break the cell's merge."""
+    import torch
+
+    from cra.runner.merge import merge_cell
+    from cra.runner.run_cells import Worker
+    from cra.utils.chunkstore import ChunkStore
+
+    w = Worker.__new__(Worker)
+    w.hidden_layers = (1, 2)
+    good = {**{k: torch.ones(2, 8) for k in ("hid_last", "hid_ans", "hid_vis")},
+            **{k: np.ones(3) for k in ("attn", "resid", "cov", "kept")}}
+    store = ChunkStore(tmp_path / "cell")
+    bad = [{"item_id": "a", "error": "boom"}]  # sorts first: the shape must come from a good row, not from row 0
+    store.write_chunk(bad, w._stack([None], bad), 0)
+    ok = [{"item_id": i, "correct": True, "failure": 0, "error": None} for i in ("b", "c")]
+    store.write_chunk(ok, w._stack([good, good], ok), 1)
+    s = merge_cell(tmp_path / "cell", ["a", "b", "c"])
+    assert (s["n_rows"], s["n_errors"], s["n_missing"]) == (3, 1, 0)
+    z = np.load(tmp_path / "cell" / "merged" / "arrays.npz")
+    assert z["hid_last"].shape == (3, 2, 8) and z["ok"].tolist() == [False, True, True]
+    assert not z["hid_last"][0].any() and z["hid_last"][1:].all()
