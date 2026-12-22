@@ -1,0 +1,46 @@
+# Hidden-object test (plan v2.1, Exp 3 world occlusion). Independent of G0 and Exp 1: own images, own
+# results folder (results/occlusion), own pre-registration (prereg/occlusion_*). The G0 / Exp 1 runner
+# is used unchanged, with --data-dir <data>/occlusion.
+name: occlusion
+seed: 20261222
+chunk_size: 32
+
+# ---- image set (cra.occlusion.build)
+occlusion:
+  seed: 20261222
+  n_images: 500
+  levels: [50, 90, 100]             # % of the target object's mask pixels under the patch (0 = clean image)
+  level_tol: 0.03                   # 50 and 90 are met within 3 points; 100 covers the box plus a margin
+  margin_frac: 0.05                 # margin around an object's box, because COCO outlines are approximate
+  margin_px: 4
+  min_object_frac: 0.02             # object area / image area (2% is about 12 of LLaVA's 576 tokens)
+  max_object_frac: 0.20
+  max_patch_frac: 0.30              # one patch size per image, large enough for either object
+  max_questions_per_category: 60    # of 1,000 present-object questions
+  # "is there a skis" is not a question; people, chairs and tables often leave a part of themselves or an
+  # unlabelled second one in view (seen in a first look at 100 covered pictures, before any model ran)
+  exclude_categories: [scissors, skis, person, chair, dining table]
+  absent_top_k: 10                  # the absent object is drawn from the 10 most co-occurring categories
+  fill_rgb: [127, 127, 127]
+
+# ---- inference: identical to configs/g0.yaml for POPE
+abstain_option: {pope_adv: false}
+generation:
+  max_new_tokens: {pope_adv: 3}
+capture:
+  hidden_layers_frac: [0.5, 0.625, 0.75, 1.0]
+  attn_layers: [1, "L/4", "L/2"]
+fastv_K: 2
+extras:                             # read by the runner; no cell asks for them
+  n_items: 0
+  self_consistency: {k: 5, temperature: 0.7, top_p: 0.95}
+  ptrue: false
+
+# ---- 6 settings: full budget, the four operators at 11%, and random at 25% (the null operator, as a dose check)
+cells:
+  - {task: pope_adv, operator: identity, budget: 1.0}
+  - {task: pope_adv, operator: random,   budget: 0.111}
+  - {task: pope_adv, operator: pool,     budget: 0.111}
+  - {task: pope_adv, operator: divprune, budget: 0.111}
+  - {task: pope_adv, operator: fastv,    budget: 0.111}
+  - {task: pope_adv, operator: random,   budget: 0.25}
