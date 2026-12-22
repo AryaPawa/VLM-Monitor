@@ -94,7 +94,7 @@ def marker(data_dir: Path, name: str) -> Path:
 def mark_done(data_dir: Path, name: str, info: dict) -> None:
     m = marker(data_dir, name)
     m.parent.mkdir(parents=True, exist_ok=True)
-    m.write_text(json.dumps(info, indent=2))
+    m.write_text(json.dumps(info, indent=2), encoding="utf-8")
 
 
 def save_pil(img: Image.Image, dest: Path) -> None:
@@ -381,7 +381,7 @@ def main() -> None:
     data_dir = load_paths()["data_dir"]
     data_dir.mkdir(parents=True, exist_ok=True)
     report_path = data_dir / "download_report.json"
-    report = json.loads(report_path.read_text()) if report_path.exists() else {}
+    report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else {}
     for s in steps:
         if marker(data_dir, s).exists() and not args.force:
             log("step_skipped_already_done", step=s)
@@ -389,7 +389,7 @@ def main() -> None:
         log("step_start", step=s)
         info = STEPS[s](data_dir)
         report[s] = info
-        report_path.write_text(json.dumps(report, indent=2))
+        report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
         mark_done(data_dir, s, info)
     log("download_complete", steps=steps, report=str(report_path))
 

@@ -54,7 +54,7 @@ def main() -> None:
             if not rec_path.exists():
                 lines.append(f"| {m} | {cell_name(c)} | - | not merged | | | | | | |")
                 continue
-            recs = [json.loads(l) for l in open(rec_path) if l.strip()]
+            recs = [json.loads(l) for l in open(rec_path, encoding="utf-8") if l.strip()]
             ok = [r for r in recs if not r.get("error")]
             n, k = len(ok), sum(r["correct"] for r in ok)
             lo, hi = wilson(k, n)
@@ -72,7 +72,7 @@ def main() -> None:
                          f"{toks:.0f} | {abst:.1f} | {ft['wrong']}/{ft['unsup']}/{ft['abst']} | {'-' if rv is None else rv} | {flag} |")
     out = results_dir / "analysis" / "exp0_accuracy.md"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("\n".join(lines) + "\n")
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
 
 

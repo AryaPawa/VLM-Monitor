@@ -87,10 +87,14 @@ def divprune_indices(vis: torch.Tensor, k: int) -> torch.Tensor:
     scores = torch.topk(dist, 2, dim=0, largest=False).values[1, :]
     sel[0] = torch.argmax(scores)
     min_d = dist[sel[0]].clone()
+    min_d[sel[0]] = -math.inf
     for i in range(1, k):
         nxt = torch.argmax(min_d)
         sel[i] = nxt
         min_d = torch.minimum(min_d, dist[nxt])
+        # a picked token must never be picked again: with exact duplicates (or rounding, where
+        # 1 - cos(x, x) is not exactly 0) its distance can tie with or beat the unpicked tokens
+        min_d[nxt] = -math.inf
     return sel
 
 

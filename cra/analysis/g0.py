@@ -311,7 +311,7 @@ def main() -> None:
     out_dir = results_dir / "analysis" / args.model
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / f"g0_{args.model}.json").write_text(json.dumps({"model": args.model, "g0a": g0a, "g0b": g0b}, indent=2,
-                                                              default=float))
+                                                              default=float), encoding="utf-8")
     np.savez(out_dir / f"g0_draws_{args.model}.npz",
              **{f"a::{k}": v for k, v in draws_a.items()}, **{f"b::{k}": v for k, v in draws_b.items()})
     log("g0_written", path=str(out_dir))

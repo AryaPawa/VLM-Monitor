@@ -85,7 +85,7 @@ def main() -> None:
     print(json.dumps(res, indent=2))
     out = results_dir / "analysis" / "g0_power.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(res, indent=2))
+    out.write_text(json.dumps(res, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

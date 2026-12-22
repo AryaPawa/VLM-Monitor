@@ -84,6 +84,7 @@ def test_derived_fields_match_the_runner():
     r = {"item_id": "a", "failure": 1, "failure_type": "abst", "obj_kept_frac": 0.25, "obj_area_tokens": 8.0}
     d = derived_fields(r)
     assert d["silent_failure"] == 0 and d["soft_acc"] is None and d["obj_tokens_left"] == 2.0
+    assert np.isnan(d["op_ms"])
     d = derived_fields({"item_id": "b", "failure": 1, "failure_type": "wrong", "obj_kept_frac": float("nan"),
                         "obj_area_tokens": float("nan")})
     assert d["silent_failure"] == 1 and np.isnan(d["obj_tokens_left"])
@@ -99,8 +100,8 @@ def test_reuse_copies_g0_cells_and_gpu_runs_only_the_rest(tmp_path):
     dst_exp["name"] = "e2e_dst"
     dst_exp["cells"] += [{"task": "pope_adv", "operator": "pool", "budget": 0.5}]
     sp, dp = tmp_path / "src.yaml", tmp_path / "dst.yaml"
-    sp.write_text(yaml.safe_dump(src_exp))
-    dp.write_text(yaml.safe_dump(dst_exp))
+    sp.write_text(yaml.safe_dump(src_exp), encoding="utf-8")
+    dp.write_text(yaml.safe_dump(dst_exp), encoding="utf-8")
     sres, dres = tmp_path / "res_src", tmp_path / "res_dst"
     common = ["--model", "tiny_llava", "--tiny", "llava", "--device", "cpu", "--data-dir", str(data)]
     run("cra.runner.run_cells", "--exp", str(sp), *common, "--results-dir", str(sres))
@@ -116,8 +117,8 @@ def test_reuse_copies_g0_cells_and_gpu_runs_only_the_rest(tmp_path):
     for args in (("--exp", str(sp), "--results-dir", str(sres)), ("--exp", str(dp), "--results-dir", str(dres))):
         run("cra.runner.merge", *args, "--model", "tiny_llava", "--data-dir", str(data))
     for c in src_exp["cells"]:
-        a = [json.loads(l) for l in open(sres / "tiny_llava" / cell_name(c) / "merged" / "records.jsonl")]
-        b = [json.loads(l) for l in open(dres / "tiny_llava" / cell_name(c) / "merged" / "records.jsonl")]
+        a = [json.loads(l) for l in open(sres / "tiny_llava" / cell_name(c) / "merged" / "records.jsonl", encoding="utf-8")]
+        b = [json.loads(l) for l in open(dres / "tiny_llava" / cell_name(c) / "merged" / "records.jsonl", encoding="utf-8")]
         assert [x["pred"] for x in a] == [x["pred"] for x in b]
         za = np.load(sres / "tiny_llava" / cell_name(c) / "merged" / "arrays.npz")
         zb = np.load(dres / "tiny_llava" / cell_name(c) / "merged" / "arrays.npz")
@@ -125,3 +126,31 @@ def test_reuse_copies_g0_cells_and_gpu_runs_only_the_rest(tmp_path):
     # a destination cell that a GPU job already wrote is never mixed with copied chunks
     res = copy_cell(sres / "tiny_llava" / "pope_adv__identity__b1000", dres / "tiny_llava" / "pope_adv__pool__b0500")
     assert res["status"] == "skipped_destination_has_other_chunks"
+
+
+def test_frontier_rates_use_the_full_budget_cell_item_by_item(tmp_path):
+    from cra.analysis.exp1_frontier import build
+
+    exp = {"cells": [{"task": "pope_adv", "operator": "identity", "budget": 1.0},
+                     {"task": "pope_adv", "operator": "resolution", "budget": 0.25}]}
+
+    def rec(i, correct, gold, n_full, n_kept, left=float("nan")):
+        return {"item_id": f"p:{i}", "task": "pope_adv", "correct": correct, "gold": [gold], "abstained": False,
+                "silent_failure": int(not correct), "n_vis_full": n_full, "n_vis_kept": n_kept,
+                "obj_tokens_left": left, "prefill_ms": 10.0, "encode_ms": 5.0, "op_ms": 0.1}
+
+    full = [rec(0, True, "yes", 400, 400), rec(1, True, "no", 400, 400), rec(2, False, "yes", 200, 200),
+            rec(3, True, "yes", 400, 400)]
+    # resolution: the record's own n_vis_full is the reduced image's count, so it must not be the denominator
+    low = [rec(0, False, "yes", 100, 100, 0.0), rec(1, True, "no", 100, 100), rec(2, True, "yes", 50, 50, 2.0),
+           rec(3, True, "yes", 100, 100, 3.0)]
+    for c, recs in zip(exp["cells"], (full, low)):
+        d = tmp_path / "m" / cell_name(c) / "merged"
+        d.mkdir(parents=True)
+        (d / "records.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
+    rows = {r["operator"]: r for r in build(exp, tmp_path, ["m"])}
+    r = rows["resolution"]
+    assert abs(r["token_frac"] - 0.25) < 1e-9 and r["acc"] == 75.0
+    assert abs(r["new_fail"] - 100 / 3) < 1e-9 and r["fixed"] == 100.0
+    assert abs(r["yes_acc"] - 200 / 3) < 1e-9 and r["no_acc"] == 100.0 and r["miss_0_tokens"] == 100.0
+    assert rows["identity"]["token_frac"] == 1.0 and rows["identity"]["new_fail"] == 0.0

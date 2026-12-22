@@ -66,6 +66,11 @@ def extras_subset(items_by_task: dict[str, list[Item]], n: int, seed: int) -> se
     return set(ranked[:n])
 
 
+def _sync(device) -> None:
+    if getattr(device, "type", str(device)).startswith("cuda"):
+        torch.cuda.synchronize(device)
+
+
 def resize_for_resolution(img: Image.Image, scale: float) -> Image.Image:
     s = math.sqrt(scale)
     w, h = img.size
@@ -100,8 +105,14 @@ class Worker:
         prompt = build_prompt(item, abstain)
         enc = ad.encode(img, prompt)
         n_vis = enc.vis_end - enc.vis_start
+        # operator time (DivPrune's greedy selection, pooling), outside encode_ms and prefill_ms; FastV
+        # prunes inside the forward pass, so its cost is in prefill_ms. Synchronised so the GPU work counts.
+        _sync(ad.device)
+        t_op = time.perf_counter()
         op = apply_operator(operator, enc.vis, enc.deepstack, ad.visual_positions(enc), enc.grid,
                             budget, item.item_id, K=self.fastv_K)
+        _sync(ad.device)
+        op_ms = (time.perf_counter() - t_op) * 1e3
         capture = self.attn_layers if (operator == "identity" or budget >= 1.0) and operator != "fastv" else ()
         g = ad.generate(enc, op, max_new, capture_layers=capture, hidden_layers=self.hidden_layers,
                         want_answer_hidden=True)
@@ -144,7 +155,7 @@ class Worker:
             "seq_logprob": float(np.sum(np.log(np.clip(content_probs, 1e-30, 1)))) if content_probs else float("nan"),
             "p_yes": g.p_yes, "p_no": g.p_no, "n_gen_tokens": len(g.token_ids),
             "n_vis_full": int(n_vis), "n_vis_kept": int(g.n_vis_kept), "seq_len": int(g.seq_len),
-            "prefill_ms": g.prefill_ms, "encode_ms": enc.encode_ms, "n_forwards": g.n_forwards,
+            "prefill_ms": g.prefill_ms, "encode_ms": enc.encode_ms, "op_ms": op_ms, "n_forwards": g.n_forwards,
             "obj_kept_frac": obj_kept, "obj_area_tokens": obj_tokens,
             # absolute evidence left: object tokens that survive (G0 labels: the miss rate tracks this
             # count, not the fraction); for `resolution` it is the object's area on the reduced grid
@@ -262,7 +273,7 @@ def build_adapter(model_key: str, device: str, tiny: str | None):
     lock_path = load_paths()["data_dir"] / "models_lock.json"
     rev = None
     if lock_path.exists():
-        lock = json.loads(lock_path.read_text())
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
         rev = lock.get(model_key, {}).get("sha")
     return VLMAdapter.load(spec, device, revision=rev)
 

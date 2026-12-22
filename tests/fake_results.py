@@ -35,7 +35,7 @@ def write_cell(cdir: Path, recs: list[dict], H: np.ndarray, attn: list, resid: l
                        ("cov", [np.zeros(0)] * len(recs), np.float16), ("kept", [np.zeros(0)] * len(recs), np.int32)):
         arrays[f"rg_{k}"], arrays[f"rg_{k}__off"] = pack_ragged(lst, dt)
     np.savez(m / "arrays.npz", **arrays)
-    with open(m / "records.jsonl", "w") as f:
+    with open(m / "records.jsonl", "w", encoding="utf-8") as f:
         for r in recs:
             f.write(json.dumps(r) + "\n")
 

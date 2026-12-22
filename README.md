@@ -16,6 +16,18 @@ Everything runs from a blank conda environment: datasets and models are download
 GPU work is resumable, and one node with **3 H100s** is enough (about 1 to 2 hours of wall time for the checks,
 then an estimated 1 hour or less per model).
 
+> **Next steps on IU Quartz (from 22 Dec 2026): one command.** The G0 cache is merged for all three
+> models and the pre-registration is committed. On the login node, in the repository root:
+>
+> ```bash
+> git pull
+> ACCOUNT=r02230 GPU_PART=h100-single CPU_PART=general bash slurm/single_gpu/next_steps.sh
+> ```
+>
+> It submits the G0 analysis (CPU partition, about 1 to 4 hours) and the whole Exp 1 chain (about 12 to
+> 20 GPU-hours in 1-GPU jobs; see Section 6b), and prints the `tar` command for the small files to send back.
+> Details: [`RUN_NEXT.md`](RUN_NEXT.md). Laptop (Windows) checks: Section 7.
+
 ---
 
 ## 0. What you need
@@ -151,8 +163,9 @@ results/
 ## 6. What G0 decides (pre-registered: `prereg/`)
 
 The thresholds live in `prereg/G0_thresholds.yaml`, which is the only file the analysis reads.
-`prereg/G0_preregistration.md` explains them in prose. **Commit both, with a date, before scoring any G0
-result** (plan target: 17 Dec 2026).
+`prereg/G0_preregistration.md` explains them in prose. Both were committed on 22 Dec 2026 (commit
+`68068a7`), before any monitor or confidence baseline was scored; `next_steps.sh` refuses to start the
+analysis if `prereg/` is not marked committed or has local edits.
 
 * **P0a GO**: in at least 2 of 3 models, the monitor beats the best output-confidence baseline with Holm
   one-sided p < 0.05, ΔAUROC ≥ +0.03 and TPR at 10% FPR at least 5 points higher. **NO-GO** if the upper 95%
@@ -191,8 +204,22 @@ GPU_FLAGS="-A r02230 -p h100-single --gres=gpu:1" CPU_FLAGS="-A r02230 -p genera
   bash slurm/single_gpu/launch_exp1.sh               # per model: reuse -> smoke shards -> smoke merge -> shards -> merge
 ```
 
-The chain writes `results/exp1/<model>/<cell>/merged/` and `results/exp1/analysis/exp0_accuracy.md`.
-Rerunning it resumes every stage.
+The chain writes `results/exp1/<model>/<cell>/merged/`, `results/exp1/analysis/exp0_accuracy.md` and
+`results/exp1/analysis/exp1_frontier.{md,csv}`. Rerunning it resumes every stage.
+
+* **Compute.** New generations per model: about 115,000 for the Qwen models and 95,000 for LLaVA (the 12 G0
+  cells are copied). At the G0 rate (about 0.13 s per generation on one H100) that is 3.5 to 4.5 GPU-hours
+  per model, more for TextVQA, whose larger images give Qwen up to 1,280 visual tokens. With 4 shard jobs per
+  model running at once, expect 1.5 to 3 hours of wall time; the `chunk_committed` log lines give the real ETA.
+* **Frontier tables** (`python -m cra.analysis.exp1_frontier --exp configs/exp1.yaml`): accuracy with a 95%
+  interval, the visual-token fraction actually seen, abstentions, silent failures, compression-caused
+  failures (correct at full budget, wrong here), POPE yes/no accuracy and median timings, per model, task and
+  configuration. It reads only `records.jsonl`, so it also runs on a laptop from the files sent back. For
+  `resolution` the token fraction comes from the full-budget cell of the same image (the record's own
+  `n_vis_full` counts the already reduced image).
+* **Timings.** `encode_ms` (vision encoder), `op_ms` (the operator itself, e.g. DivPrune's greedy selection;
+  new in Exp 1) and `prefill_ms` (LLM prefill, which includes FastV's in-model pruning) are recorded per item.
+  The cache jobs share nodes, so these are indicative; latency claims need a dedicated timing run.
 
 ## 7. Tests (CPU, no downloads)
 
@@ -200,6 +227,30 @@ Rerunning it resumes every stage.
 conda activate cra
 python -m pytest -q tests          # about 5 minutes
 bash scripts/smoke_test_cpu.sh     # whole pipeline with tiny models, about 3 minutes
+```
+
+**On Windows (PowerShell, e.g. the VS Code terminal)**, no conda needed. Python 3.12 from python.org:
+
+```powershell
+cd "<folder of your VLM-Monitor clone>"
+git pull
+py -3.12 -m venv .venv
+# if activation is blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt                 # torch from PyPI is the CPU build on Windows (fine for tests)
+pip install -e . --no-deps
+$env:PYTHONUTF8 = "1"
+python -m pytest -q tests                       # includes the whole tiny-model pipeline (run, kill, resume, merge)
+```
+
+`scripts/smoke_test_cpu.sh` is bash; on Windows the pipeline tests in `tests/test_pipeline.py` cover the
+same steps. The G0 analysis itself needs the hidden-state arrays (about 18 GB for the three models) and
+16 CPUs for up to 4 hours, so it runs on the cluster's CPU partition. The Exp 1 frontier tables need only
+the records, so after copying `results/exp1/` back (records only) you can run them on the laptop:
+
+```powershell
+python -m cra.analysis.exp1_frontier --exp configs/exp1.yaml --results-dir C:\path\to\results\exp1
 ```
 
 The tests build tiny, randomly initialised models from the **same Hugging Face classes** as LLaVA-1.5,
@@ -226,7 +277,8 @@ Qwen2.5-VL and Qwen3-VL (including DeepStack and M-RoPE), so the real code paths
 |---|---|---|
 | Downloads and manifests (POPE-adv/RePOPE 2,684, GQA 3,000, answerability 2,000 items) | Exactness vs stock HF for all 3 model families (tiny models) | The G0 analysis on real results |
 | Identity gate PASS for all three models (prefill logits identical, answers 100%; Qwen2.5-VL after PR 2) | Attention capture, FastV, operators, token-grid mapping with real processor configs | TextVQA download (`lmms-lab/textvqa` parquet schema) |
-| Full G0 cache + merge for all three models (36 cells, 0 errors, 0 missing); about 20 min per 1-GPU shard | Resume, concurrent shards, merge, analysis, gate logic, reuse of G0 cells in Exp 1 | Exp 1 on real models (DivPrune, resolution and TextVQA run on CPU tiny models only) |
+| Full G0 cache + merge for all three models (36 cells, 0 errors, 0 missing); about 20 min per 1-GPU shard | Resume, concurrent shards, merge, analysis, gate logic, reuse of G0 cells in Exp 1, frontier tables | Exp 1 on real models (DivPrune, resolution and TextVQA run on CPU tiny models only) |
+| | | The test suite on Windows (file encodings and fsync were made Windows-safe on 22 Dec, but not run there) |
 
 ## 9. Troubleshooting
 

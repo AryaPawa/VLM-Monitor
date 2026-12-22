@@ -76,6 +76,7 @@ def derived_fields(rec: dict) -> dict:
     out = dict(rec)
     out.setdefault("silent_failure", int(bool(rec["failure"]) and rec.get("failure_type") != "abst"))
     out.setdefault("soft_acc", None)
+    out.setdefault("op_ms", float("nan"))  # G0 did not time the operator on its own
     if "obj_tokens_left" not in out:
         k, a = rec.get("obj_kept_frac"), rec.get("obj_area_tokens")
         ok = isinstance(k, (int, float)) and isinstance(a, (int, float)) and math.isfinite(k) and math.isfinite(a)
