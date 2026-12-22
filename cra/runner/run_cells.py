@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import time
 import traceback
 from pathlib import Path
@@ -81,6 +82,32 @@ def answer_key(item: Item, text: str) -> str:
     return parse_yes_no(text) if item.task == "pope_adv" else normalize_answer(text)
 
 
+class EncodeCache:
+    """Vision-encoder outputs of the current task, reused by every cell of that task.
+
+    Token-level operators act after the vision encoder, so all cells of a task except `resolution`
+    start from the same encoded image; encoding it once saves 20-40% of an item's time (G0 timings).
+    The tensors are the ones the encoder returned (nothing downstream writes to them), so outputs are
+    bit-identical with and without the cache. Items are kept until `max_bytes` is reached and never
+    evicted: cells visit items in the same order, so evicting would turn every later lookup into a miss.
+    CRA_ENCODE_CACHE_GB sets the limit (default 16; 0 switches the cache off)."""
+
+    def __init__(self, max_bytes: int):
+        self.max_bytes, self.bytes, self.task, self.store = max_bytes, 0, None, {}
+
+    def get(self, task: str, item_id: str):
+        if task != self.task:
+            self.task, self.bytes, self.store = task, 0, {}
+        return self.store.get(item_id)
+
+    def put(self, item_id: str, enc) -> None:
+        tensors = [enc.input_ids, enc.text_embeds, enc.vis, enc.pos, *(enc.deepstack or [])]
+        size = sum(t.numel() * t.element_size() for t in tensors)
+        if self.bytes + size <= self.max_bytes:
+            self.store[item_id] = enc
+            self.bytes += size
+
+
 class Worker:
     def __init__(self, exp: dict, model_key: str, adapter, data_dir: Path, results_dir: Path, shard: int, num_shards: int):
         self.exp, self.model_key, self.ad = exp, model_key, adapter
@@ -89,6 +116,7 @@ class Worker:
         self.hidden_layers = hidden_layer_ids(adapter.n_layers, exp["capture"]["hidden_layers_frac"])
         self.attn_layers = attn_layer_ids(adapter.n_layers, exp["capture"]["attn_layers"])
         self.fastv_K = int(exp.get("fastv_K", 2))
+        self.enc_cache = EncodeCache(int(float(os.environ.get("CRA_ENCODE_CACHE_GB", "16")) * 2**30))
         self.merge = 1
         if adapter.family != "llava":
             self.merge = int(adapter.model.config.vision_config.spatial_merge_size)
@@ -99,11 +127,17 @@ class Worker:
         task, operator, budget = cell["task"], cell["operator"], float(cell["budget"])
         abstain = bool(exp["abstain_option"][task])
         max_new = int(exp["generation"]["max_new_tokens"][task])
-        img = Image.open(self.data_dir / item.image_path).convert("RGB")
+        cacheable = operator != "resolution"  # resolution changes the encoder's input
+        enc = self.enc_cache.get(task, item.item_id) if cacheable else None
+        img = None
+        if enc is None or do_extras:
+            img = Image.open(self.data_dir / item.image_path).convert("RGB")
         if operator == "resolution":
             img = resize_for_resolution(img, budget)
-        prompt = build_prompt(item, abstain)
-        enc = ad.encode(img, prompt)
+        if enc is None:
+            enc = ad.encode(img, build_prompt(item, abstain))
+            if cacheable:
+                self.enc_cache.put(item.item_id, enc)
         n_vis = enc.vis_end - enc.vis_start
         # operator time (DivPrune's greedy selection, pooling), outside encode_ms and prefill_ms; FastV
         # prunes inside the forward pass, so its cost is in prefill_ms. Synchronised so the GPU work counts.
@@ -155,6 +189,7 @@ class Worker:
             "seq_logprob": float(np.sum(np.log(np.clip(content_probs, 1e-30, 1)))) if content_probs else float("nan"),
             "p_yes": g.p_yes, "p_no": g.p_no, "n_gen_tokens": len(g.token_ids),
             "n_vis_full": int(n_vis), "n_vis_kept": int(g.n_vis_kept), "seq_len": int(g.seq_len),
+            # encode_ms is the time measured when this image was encoded (once per task, see EncodeCache)
             "prefill_ms": g.prefill_ms, "encode_ms": enc.encode_ms, "op_ms": op_ms, "n_forwards": g.n_forwards,
             "obj_kept_frac": obj_kept, "obj_area_tokens": obj_tokens,
             # absolute evidence left: object tokens that survive (G0 labels: the miss rate tracks this

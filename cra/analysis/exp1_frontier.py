@@ -30,6 +30,7 @@ import statistics
 from pathlib import Path
 
 from cra.runner.exp0_report import wilson
+from cra.runner.reuse_cells import derived_fields
 from cra.runner.run_cells import cell_name
 from cra.utils.config import load_paths, load_yaml
 
@@ -40,7 +41,9 @@ COLUMNS = ["model", "task", "operator", "budget", "cell", "n", "acc", "acc_lo", 
 
 def read_records(path: Path) -> list[dict]:
     with open(path, encoding="utf-8") as f:
-        return [r for r in (json.loads(l) for l in f if l.strip()) if not r.get("error")]
+        recs = [json.loads(line) for line in f if line.strip()]
+    # G0 records predate silent_failure and op_ms: derive them, never count a missing field as 0
+    return [derived_fields(r) for r in recs if not r.get("error")]
 
 
 def _pct(k: int, n: int) -> float:
@@ -58,7 +61,7 @@ def cell_row(recs: list[dict], full: dict[str, dict] | None) -> dict:
     lo, hi = wilson(k, n)
     row = {"n": n, "acc": _pct(k, n), "acc_lo": 100 * lo, "acc_hi": 100 * hi,
            "abstain": _pct(sum(bool(r.get("abstained")) for r in recs), n),
-           "silent_failure": _pct(sum(int(r.get("silent_failure", 0)) for r in recs), n),
+           "silent_failure": _pct(sum(int(r["silent_failure"]) for r in recs), n),
            "encode_ms": _median(r.get("encode_ms") for r in recs), "op_ms": _median(r.get("op_ms") for r in recs),
            "prefill_ms": _median(r.get("prefill_ms") for r in recs)}
     soft = [r["soft_acc"] for r in recs if r.get("soft_acc") is not None]

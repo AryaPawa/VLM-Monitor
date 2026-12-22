@@ -23,8 +23,8 @@ What it does, in order:
 3. Downloads TextVQA once on the login node (about 1 GB; skipped if `data/manifests/textvqa.jsonl` exists).
 4. Runs `slurm/single_gpu/launch_exp1.sh` for all three models. Per model: copy the 12 G0 cells (CPU, minutes)
    -> 4 one-GPU smoke shards (first 32 items of every cell) -> smoke merge -> 4 one-GPU full shards -> merge,
-   accuracy report and frontier tables. About 12 to 20 GPU-hours in total; 1.5 to 3 hours of wall time per
-   model if its 4 shards run at once.
+   accuracy report and frontier tables. Roughly 7 to 10 GPU-hours in total; 0.5 to 1 hour per full
+   shard, plus queue time.
 
 Steps 2 and 4 run at the same time. Watch with `squeue -u $USER` and `tail -f logs/*.log` (the
 `chunk_committed` lines give an ETA per cell). Rerunning the command resumes; `SKIP_G0=1` or `SKIP_EXP1=1`
@@ -53,6 +53,12 @@ tar czf results_g0_exp1_$(date +%m%d).tgz logs/ results/g0/analysis \
 
 The G0 decision can be sent on its own as soon as the analysis job ends:
 `tar czf g0_analysis.tgz results/g0/analysis logs/cra-g0-analysis-*.out`.
+
+## While jobs are queued or running
+
+Do not `git pull` in the folder the jobs were submitted from: queued jobs read the code when they start, so
+one run would mix two versions. For anything new, use a second clone and point `CRA_DATA_DIR` and `HF_HOME`
+at the existing folders.
 
 ## If something fails
 

@@ -24,8 +24,8 @@ then an estimated 1 hour or less per model).
 > ACCOUNT=r02230 GPU_PART=h100-single CPU_PART=general bash slurm/single_gpu/next_steps.sh
 > ```
 >
-> It submits the G0 analysis (CPU partition, about 1 to 4 hours) and the whole Exp 1 chain (about 12 to
-> 20 GPU-hours in 1-GPU jobs; see Section 6b), and prints the `tar` command for the small files to send back.
+> It submits the G0 analysis (CPU partition, about 1 to 4 hours) and the whole Exp 1 chain (roughly 7 to
+> 10 GPU-hours in 1-GPU jobs; see Section 6b), and prints the `tar` command for the small files to send back.
 > Details: [`RUN_NEXT.md`](RUN_NEXT.md). Laptop (Windows) checks: Section 7.
 
 ---
@@ -208,9 +208,14 @@ The chain writes `results/exp1/<model>/<cell>/merged/`, `results/exp1/analysis/e
 `results/exp1/analysis/exp1_frontier.{md,csv}`. Rerunning it resumes every stage.
 
 * **Compute.** New generations per model: about 115,000 for the Qwen models and 95,000 for LLaVA (the 12 G0
-  cells are copied). At the G0 rate (about 0.13 s per generation on one H100) that is 3.5 to 4.5 GPU-hours
-  per model, more for TextVQA, whose larger images give Qwen up to 1,280 visual tokens. With 4 shard jobs per
-  model running at once, expect 1.5 to 3 hours of wall time; the `chunk_committed` log lines give the real ETA.
+  cells are copied). The G0 logs show 0.06 s per compressed item for LLaVA, and the recorded times suggest about
+  0.1 s for the Qwen models: roughly 1.5 to 3.5 GPU-hours per model, or 0.5 to 1 hour per shard with 4 shards,
+  plus queue time (an extrapolation; `chunk_committed` log lines give the real ETA).
+* **Encoding is shared across cells.** Each shard encodes an image once per task and reuses it in every cell
+  except `resolution`. Outputs are bit-identical with and without this. `CRA_ENCODE_CACHE_GB` sets the GPU
+  memory it may use (default 16; 0 turns it off).
+* **Broken cells stop the chain.** A merge fails if more than 2% of a cell's items raised an error, so a cell
+  that is broken in the smoke stage no longer reaches the full run.
 * **Frontier tables** (`python -m cra.analysis.exp1_frontier --exp configs/exp1.yaml`): accuracy with a 95%
   interval, the visual-token fraction actually seen, abstentions, silent failures, compression-caused
   failures (correct at full budget, wrong here), POPE yes/no accuracy and median timings, per model, task and

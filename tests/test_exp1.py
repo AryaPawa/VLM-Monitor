@@ -136,6 +136,7 @@ def test_frontier_rates_use_the_full_budget_cell_item_by_item(tmp_path):
 
     def rec(i, correct, gold, n_full, n_kept, left=float("nan")):
         return {"item_id": f"p:{i}", "task": "pope_adv", "correct": correct, "gold": [gold], "abstained": False,
+                "failure": int(not correct), "failure_type": "none" if correct else "wrong",
                 "silent_failure": int(not correct), "n_vis_full": n_full, "n_vis_kept": n_kept,
                 "obj_tokens_left": left, "prefill_ms": 10.0, "encode_ms": 5.0, "op_ms": 0.1}
 
@@ -154,3 +155,57 @@ def test_frontier_rates_use_the_full_budget_cell_item_by_item(tmp_path):
     assert abs(r["new_fail"] - 100 / 3) < 1e-9 and r["fixed"] == 100.0
     assert abs(r["yes_acc"] - 200 / 3) < 1e-9 and r["no_acc"] == 100.0 and r["miss_0_tokens"] == 100.0
     assert rows["identity"]["token_frac"] == 1.0 and rows["identity"]["new_fail"] == 0.0
+
+
+def test_frontier_derives_fields_missing_from_g0_records(tmp_path):
+    from cra.analysis.exp1_frontier import cell_row, read_records
+
+    p = tmp_path / "records.jsonl"
+    recs = [{"item_id": "a", "task": "gqa", "correct": False, "failure": 1, "failure_type": "wrong"},
+            {"item_id": "b", "task": "gqa", "correct": False, "failure": 1, "failure_type": "abst", "abstained": True}]
+    p.write_text("".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
+    assert cell_row(read_records(p), None)["silent_failure"] == 50.0  # not 0 because the field is absent
+
+
+def test_encode_cache_encodes_each_image_once_per_task_and_changes_nothing(tmp_path, monkeypatch):
+    import torch
+
+    from cra.data.tasks import load_manifest
+    from cra.runner.run_cells import Worker
+    from tests.tiny_models import tiny_adapter
+
+    data = make_data_dir(tmp_path / "data", n_per_task=4)
+    exp = load_yaml(REPO / "tests/e2e_exp.yaml")
+    items = {t: load_manifest(data / "manifests" / f"{t}.jsonl") for t in ("pope_adv", "gqa")}
+    ops = [("identity", 1.0), ("random", 0.25), ("pool", 0.5), ("divprune", 0.25), ("fastv", 0.25), ("resolution", 0.25)]
+    ad = tiny_adapter("qwen3_vl")
+    calls = []
+    encode = ad.encode
+    monkeypatch.setattr(ad, "encode", lambda *a: calls.append(1) or encode(*a))
+    out, n_calls = {}, {}
+    for gb in ("16", "0"):
+        monkeypatch.setenv("CRA_ENCODE_CACHE_GB", gb)
+        w = Worker(exp, "m", ad, data, tmp_path / gb, 0, 1)
+        calls.clear()
+        with torch.no_grad():
+            out[gb] = [w.process(it, {"task": t, "operator": o, "budget": b}, False)
+                       for t in items for o, b in ops for it in items[t]]
+        n_calls[gb] = len(calls)
+    assert n_calls == {"16": 2 * 4 * 2, "0": 2 * 4 * 6}  # once per task for five operators, plus resolution
+    for (ra, aa), (rb, ab) in zip(out["16"], out["0"], strict=True):
+        assert all(json.dumps(ra[k]) == json.dumps(rb[k]) for k in ra if not k.endswith("_ms"))
+        assert all(np.array_equal(np.asarray(aa[k]), np.asarray(ab[k])) for k in aa)
+
+
+def test_merge_stops_the_chain_when_a_smoke_cell_is_broken(tmp_path):
+    data = make_data_dir(tmp_path / "data", n_per_task=8)
+    for line in (data / "manifests" / "textvqa.jsonl").read_text(encoding="utf-8").splitlines():
+        (data / json.loads(line)["image_path"]).unlink(missing_ok=True)
+    exp = load_yaml(REPO / "tests/e2e_exp.yaml")
+    exp["cells"] = [c for c in exp["cells"] if c["task"] == "textvqa" and c["operator"] == "identity"]
+    ep = tmp_path / "e.yaml"
+    ep.write_text(yaml.safe_dump(exp), encoding="utf-8")
+    args = ["--exp", str(ep), "--model", "tiny_llava", "--data-dir", str(data), "--results-dir", str(tmp_path / "res")]
+    run("cra.runner.run_cells", *args, "--tiny", "llava", "--device", "cpu")  # under 50 items: the shard itself exits 0
+    r = subprocess.run([sys.executable, "-m", "cra.runner.merge", *args], cwd=REPO, capture_output=True, text=True)
+    assert r.returncode != 0 and "cells with item errors" in r.stderr
