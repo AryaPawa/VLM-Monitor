@@ -1,6 +1,22 @@
 # G0 pre-registration (Exp 0b; plan v2 Sections 7, 10, 11; v2.1 addendum)
 
-Status: DRAFT until committed with a date. Commit before any G0 result is scored.
+Status: COMMITTED 22 Dec 2026, before any monitor or confidence baseline was scored.
+The plan's target was 17 Dec. The GPU caches for all three models were finished on 20 Dec. Between
+then and this commit we read answers, labels and token-grid metadata only, never a confidence score,
+P(True), self-consistency output or hidden state. From those we computed:
+- accuracy per cell, and POPE accuracy split by gold answer (yes / no);
+- the answerability failure mix (wrong / unsupported / abstained) and abstention rates;
+- which compressed-budget failures were also failures at full budget;
+- on POPE "yes" items, the miss rate by the queried object's kept fraction and by the number of
+  object tokens left, and the object's area, per operator;
+- the power check (`python -m cra.analysis.g0_power`): main-split failures at full budget 2,345
+  (LLaVA-1.5-7B), 1,813 (Qwen2.5-VL-7B), 1,580 (Qwen3-VL-8B), against a floor of 900; pooled
+  removed-evidence failures 810, 649 and 538, against a floor of 300. Every model is powered.
+One rule changed after some of these were seen. On 20 Dec 2026 we added an output-only fusion
+control (M1f_output_fusion) and made it the comparator the fusion monitor must beat (commits
+9385345 and e05ca68). By then the Qwen3-VL accuracy and failure counts on the full G0 cache, and
+200-item smoke accuracies for LLaVA-1.5-7B and Qwen3-VL, had been read; no monitor or confidence
+baseline had been scored. No other threshold, rule or item definition changed.
 Machine-readable thresholds: `prereg/G0_thresholds.yaml` (the analysis code reads only that file).
 
 ## Question
