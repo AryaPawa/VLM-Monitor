@@ -7,6 +7,8 @@ Failure labels are fixed here, before any monitor exists (plan v2, Section 8):
 POPE uses RePOPE labels. GQA uses normalised exact match (the LLM-judge cross-check is a
 later, separate step and does not change these primary labels). The answerability set
 (Cha et al. 2609.34480, CLEVR and PlotQA configs) uses relaxed numeric matching (5%).
+TextVQA (Exp 1) uses the standard VQA accuracy over its 10 human answers; an item is a failure
+when that accuracy is below 0.5 (plan v2, Section 8).
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-TASKS = ("pope_adv", "gqa", "answerability")
+TASKS = ("pope_adv", "gqa", "answerability", "textvqa")
 
 SHORT_SUFFIX = "Answer the question using a single word or phrase."
 ABSTAIN_SUFFIX = (
@@ -155,6 +157,22 @@ class Score:
     abstained: bool
     failure: int
     failure_type: str  # none | wrong | unsup | abst
+    soft_acc: float | None = None  # TextVQA: VQA accuracy in [0, 1]; None for the other tasks
+
+
+def vqa_accuracy(pred_norm: str, answers: list[str]) -> float:
+    """Standard VQA accuracy: min(1, matches / 3), averaged over the 10 leave-one-out subsets of
+    the human answers (equals min(1, matches / 3) up to rounding when all 10 are present)."""
+    gold = [normalize_answer(a) for a in answers]
+    if not gold:
+        return 0.0
+    if len(gold) == 1:
+        return float(pred_norm == gold[0])
+    accs = []
+    for i in range(len(gold)):
+        others = gold[:i] + gold[i + 1:]
+        accs.append(min(1.0, sum(g == pred_norm for g in others) / 3.0))
+    return float(sum(accs) / len(accs))
 
 
 def score_answer(item: Item, pred: str, abstain_option: bool) -> Score:
@@ -169,6 +187,12 @@ def score_answer(item: Item, pred: str, abstain_option: bool) -> Score:
         pn = normalize_answer(pred)
         correct = any(pn == normalize_answer(g) for g in item.answers)
         return Score(pn, correct, False, int(not correct), "none" if correct else "wrong")
+
+    if item.task == "textvqa":
+        pn = normalize_answer(pred)
+        acc = vqa_accuracy(pn, item.answers)
+        correct = acc >= 0.5
+        return Score(pn, correct, False, int(not correct), "none" if correct else "wrong", soft_acc=acc)
 
     if item.task == "answerability":
         pn = normalize_answer(pred)

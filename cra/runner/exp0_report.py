@@ -1,6 +1,7 @@
-"""Exp 0 sanity report: accuracy per cell with Wilson 95% intervals vs published references.
+"""Accuracy report: accuracy per cell with Wilson 95% intervals vs published references.
 
     python -m cra.runner.exp0_report --exp configs/g0.yaml --models llava15_7b qwen25vl_7b qwen3vl_8b
+    (any experiment config works, e.g. configs/exp1.yaml; TextVQA counts VQA accuracy >= 0.5 as correct)
 
 Flags a full-budget accuracy that differs from its reference by more than max(2 pp, 2 SE).
 (Plan v2 asked for "within 2 pp on 200 items"; at 200 items the SE is ~2.5 pp, so that test
@@ -47,6 +48,8 @@ def main() -> None:
              "| reference | flag |", "|---|---|---|---|---|---|---|---|---|---|"]
     for m in models:
         for c in exp["cells"]:
+            if c.get("models") and m not in c["models"]:
+                continue  # e.g. resolution cells exist for the Qwen models only
             rec_path = results_dir / m / cell_name(c) / "merged" / "records.jsonl"
             if not rec_path.exists():
                 lines.append(f"| {m} | {cell_name(c)} | - | not merged | | | | | | |")

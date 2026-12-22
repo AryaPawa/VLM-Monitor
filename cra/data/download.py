@@ -1,10 +1,11 @@
-"""Download and prepare every dataset needed by Exp 0 and G0. Run on a node with internet.
+"""Download and prepare every dataset needed by Exp 0, G0 and Exp 1. Run on a node with internet.
 
     python -m cra.data.download --all            # everything (idempotent, resumable)
     python -m cra.data.download --only pope gqa  # a subset
+    python -m cra.data.download --only textvqa   # Exp 1 adds TextVQA (validation, 2,000 questions)
 
 Outputs (under paths.data_dir):
-    manifests/pope_adv.jsonl, manifests/gqa.jsonl, manifests/answerability.jsonl
+    manifests/pope_adv.jsonl, manifests/gqa.jsonl, manifests/answerability.jsonl, manifests/textvqa.jsonl
     images/<task>/...            local copies of every image used
     masks/pope_adv/<qid>.png     union mask of the queried COCO category (POPE "yes" items)
     download_report.json         counts, sources, checks
@@ -36,11 +37,16 @@ COCO_IMG_URLS = ("http://images.cocodataset.org/val2014/{}", "https://images.coc
 COCO_ANN_URL = "http://images.cocodataset.org/annotations/annotations_trainval2014.zip"
 GQA_HF = "lmms-lab/GQA"
 CHA_HF = "sungguk/visual-answerability"
+# Parquet copy of TextVQA (Singh et al. 2019, CC BY 4.0); facebook/textvqa is a loading script,
+# which datasets 4.x no longer runs. Only the validation shards are downloaded (~1 GB).
+TEXTVQA_HF = "lmms-lab/textvqa"
+TEXTVQA_VAL_FILES = "data/validation-*.parquet"
 
 SEED = 20261214
 GQA_N = 3000
 CHA_ROWS_PER_CONFIG = 1000
 CHA_CONFIGS = ("clevr", "plotqa")
+TEXTVQA_N = 2000
 
 
 # ------------------------------------------------------------------------- helpers
@@ -323,7 +329,46 @@ def prepare_answerability(data_dir: Path) -> dict:
     return info
 
 
-STEPS = {"pope": prepare_pope, "gqa": prepare_gqa, "answerability": prepare_answerability}
+# ------------------------------------------------------------------------- TextVQA
+def prepare_textvqa(data_dir: Path) -> dict:
+    """TextVQA validation: 2,000 questions sampled with the project seed; clusters = images.
+
+    Each item keeps all 10 human answers (VQA accuracy is computed over them). The OCR tokens that
+    some evaluations put in the prompt are not used: the question is answered from the image."""
+    from datasets import load_dataset
+
+    cache = str(data_dir / "hf_datasets")
+    ds = load_dataset(TEXTVQA_HF, data_files={"validation": TEXTVQA_VAL_FILES}, split="validation", cache_dir=cache)
+    require_columns(ds, {"question_id", "image_id", "question", "answers", "image"}, "TextVQA")
+    n_total = len(ds)
+    rng = np.random.default_rng(SEED)
+    idx = np.sort(rng.choice(n_total, size=min(TEXTVQA_N, n_total), replace=False))
+    sub = ds.select(idx.tolist())
+    img_dir = data_dir / "images" / "textvqa"
+    items, n_imgs = [], set()
+    for row in sub:
+        answers = [str(a).strip() for a in (row["answers"] or []) if str(a).strip()]
+        if not answers or row["image"] is None:
+            raise ValueError(f"TextVQA: question {row['question_id']} has no answers or no image")
+        dest = img_dir / f"{row['image_id']}.png"
+        if not dest.exists():
+            save_pil(row["image"], dest)
+        n_imgs.add(row["image_id"])
+        items.append(Item(
+            item_id=f"textvqa:{row['question_id']}", task="textvqa",
+            image_path=str(dest.relative_to(data_dir)), question=str(row["question"]).strip(),
+            answers=answers, answerable=True, cluster_id=f"textvqa:{row['image_id']}",
+            meta={k: row[k] for k in ("image_classes", "set_name") if k in row and row[k] is not None},
+        ))
+    write_manifest(data_dir / "manifests" / "textvqa.jsonl", items)
+    info = {"n_items": len(items), "n_images": len(n_imgs), "n_validation": n_total,
+            "answers_per_item_min": min(len(it.answers) for it in items)}
+    log("textvqa_done", **info)
+    return info
+
+
+STEPS = {"pope": prepare_pope, "gqa": prepare_gqa, "answerability": prepare_answerability,
+         "textvqa": prepare_textvqa}
 
 
 def main() -> None:

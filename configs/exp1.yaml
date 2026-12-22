@@ -1,0 +1,97 @@
+# Exp 1 = the compression frontier cache (plan v2 Section 10, P1; v2.1 unchanged).
+# 15 configurations per model: 4 operators x 3 budgets (50 / 25 / 11%) + 2 lower resolutions + full.
+# Every cell caches answers, failure labels and the 4 hidden layers; Exps 2-4 run on this cache (CPU).
+#
+# Reuse: the 12 G0 cells (full budget, and pool / FastV / random at 11%, on POPE, GQA and
+# answerability) are computed identically here. `python -m cra.runner.reuse_cells --src
+# configs/g0.yaml --dst configs/exp1.yaml --model M` copies them, so the GPU only runs the rest.
+# Keep every setting below that G0 also has EQUAL to configs/g0.yaml, or reuse is refused.
+#
+# Resolution: the image is downsized to `budget` of its area before encoding, so the model sees
+# ~budget x its full token count. Qwen models only: LLaVA-1.5 resizes every image to 336 px, so a
+# smaller input still gives 576 tokens (blurrier, no saving); it is not a compression config there.
+name: exp1
+seed: 20261214
+chunk_size: 32
+
+abstain_option: {pope_adv: false, gqa: false, answerability: true, textvqa: false}
+generation:
+  max_new_tokens: {pope_adv: 3, gqa: 10, answerability: 10, textvqa: 10}
+
+capture:
+  hidden_layers_frac: [0.5, 0.625, 0.75, 1.0]   # same as G0 (reuse)
+  attn_layers: [1, "L/4", "L/2"]                # captured at full budget only, as in G0
+fastv_K: 2
+
+# M1b (self-consistency, P(True)) was run in G0; no new cell asks for it. run_cells still reads
+# this block, so it stays.
+extras:
+  n_items: 1000
+  self_consistency: {k: 5, temperature: 0.7, top_p: 0.95}
+  ptrue: true
+
+cells:
+  # ---- pope_adv
+  - {task: pope_adv,      operator: identity,   budget: 1.0}
+  - {task: pope_adv,      operator: random,     budget: 0.5}
+  - {task: pope_adv,      operator: pool,       budget: 0.5}
+  - {task: pope_adv,      operator: divprune,   budget: 0.5}
+  - {task: pope_adv,      operator: fastv,      budget: 0.5}
+  - {task: pope_adv,      operator: random,     budget: 0.25}
+  - {task: pope_adv,      operator: pool,       budget: 0.25}
+  - {task: pope_adv,      operator: divprune,   budget: 0.25}
+  - {task: pope_adv,      operator: fastv,      budget: 0.25}
+  - {task: pope_adv,      operator: random,     budget: 0.111}
+  - {task: pope_adv,      operator: pool,       budget: 0.111}
+  - {task: pope_adv,      operator: divprune,   budget: 0.111}
+  - {task: pope_adv,      operator: fastv,      budget: 0.111}
+  - {task: pope_adv,      operator: resolution, budget: 0.25, models: [qwen25vl_7b, qwen3vl_8b]}
+  - {task: pope_adv,      operator: resolution, budget: 0.111, models: [qwen25vl_7b, qwen3vl_8b]}
+  # ---- gqa
+  - {task: gqa,           operator: identity,   budget: 1.0}
+  - {task: gqa,           operator: random,     budget: 0.5}
+  - {task: gqa,           operator: pool,       budget: 0.5}
+  - {task: gqa,           operator: divprune,   budget: 0.5}
+  - {task: gqa,           operator: fastv,      budget: 0.5}
+  - {task: gqa,           operator: random,     budget: 0.25}
+  - {task: gqa,           operator: pool,       budget: 0.25}
+  - {task: gqa,           operator: divprune,   budget: 0.25}
+  - {task: gqa,           operator: fastv,      budget: 0.25}
+  - {task: gqa,           operator: random,     budget: 0.111}
+  - {task: gqa,           operator: pool,       budget: 0.111}
+  - {task: gqa,           operator: divprune,   budget: 0.111}
+  - {task: gqa,           operator: fastv,      budget: 0.111}
+  - {task: gqa,           operator: resolution, budget: 0.25, models: [qwen25vl_7b, qwen3vl_8b]}
+  - {task: gqa,           operator: resolution, budget: 0.111, models: [qwen25vl_7b, qwen3vl_8b]}
+  # ---- textvqa
+  - {task: textvqa,       operator: identity,   budget: 1.0}
+  - {task: textvqa,       operator: random,     budget: 0.5}
+  - {task: textvqa,       operator: pool,       budget: 0.5}
+  - {task: textvqa,       operator: divprune,   budget: 0.5}
+  - {task: textvqa,       operator: fastv,      budget: 0.5}
+  - {task: textvqa,       operator: random,     budget: 0.25}
+  - {task: textvqa,       operator: pool,       budget: 0.25}
+  - {task: textvqa,       operator: divprune,   budget: 0.25}
+  - {task: textvqa,       operator: fastv,      budget: 0.25}
+  - {task: textvqa,       operator: random,     budget: 0.111}
+  - {task: textvqa,       operator: pool,       budget: 0.111}
+  - {task: textvqa,       operator: divprune,   budget: 0.111}
+  - {task: textvqa,       operator: fastv,      budget: 0.111}
+  - {task: textvqa,       operator: resolution, budget: 0.25, models: [qwen25vl_7b, qwen3vl_8b]}
+  - {task: textvqa,       operator: resolution, budget: 0.111, models: [qwen25vl_7b, qwen3vl_8b]}
+  # ---- answerability
+  - {task: answerability, operator: identity,   budget: 1.0}
+  - {task: answerability, operator: random,     budget: 0.5}
+  - {task: answerability, operator: pool,       budget: 0.5}
+  - {task: answerability, operator: divprune,   budget: 0.5}
+  - {task: answerability, operator: fastv,      budget: 0.5}
+  - {task: answerability, operator: random,     budget: 0.25}
+  - {task: answerability, operator: pool,       budget: 0.25}
+  - {task: answerability, operator: divprune,   budget: 0.25}
+  - {task: answerability, operator: fastv,      budget: 0.25}
+  - {task: answerability, operator: random,     budget: 0.111}
+  - {task: answerability, operator: pool,       budget: 0.111}
+  - {task: answerability, operator: divprune,   budget: 0.111}
+  - {task: answerability, operator: fastv,      budget: 0.111}
+  - {task: answerability, operator: resolution, budget: 0.25, models: [qwen25vl_7b, qwen3vl_8b]}
+  - {task: answerability, operator: resolution, budget: 0.111, models: [qwen25vl_7b, qwen3vl_8b]}

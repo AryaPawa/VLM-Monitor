@@ -2,9 +2,9 @@
 name: e2e
 seed: 1
 chunk_size: 4
-abstain_option: {pope_adv: false, gqa: false, answerability: true}
+abstain_option: {pope_adv: false, gqa: false, answerability: true, textvqa: false}
 generation:
-  max_new_tokens: {pope_adv: 3, gqa: 4, answerability: 4}
+  max_new_tokens: {pope_adv: 3, gqa: 4, answerability: 4, textvqa: 4}
 capture:
   hidden_layers_frac: [0.5, 0.75, 1.0]
   attn_layers: [1, "L/2"]
@@ -22,3 +22,6 @@ cells:
   - {task: pope_adv,      operator: random, budget: 0.25}
   - {task: pope_adv,      operator: divprune, budget: 0.25}
   - {task: pope_adv,      operator: resolution, budget: 0.25}
+  - {task: textvqa,       operator: identity, budget: 1.0}
+  - {task: textvqa,       operator: divprune, budget: 0.5}
+  - {task: gqa,           operator: resolution, budget: 0.111, models: [tiny_qwen2_5_vl, tiny_qwen3_vl]}

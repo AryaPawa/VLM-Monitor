@@ -14,7 +14,7 @@ def make_data_dir(root: Path, n_per_task: int = 24, seed: int = 0) -> Path:
     root = Path(root)
     (root / "images").mkdir(parents=True, exist_ok=True)
     (root / "masks").mkdir(parents=True, exist_ok=True)
-    tasks = {"pope_adv": [], "gqa": [], "answerability": []}
+    tasks = {"pope_adv": [], "gqa": [], "answerability": [], "textvqa": []}
     for t in tasks:
         for i in range(n_per_task):
             h, w = int(rng.integers(40, 90)), int(rng.integers(40, 110))
@@ -40,6 +40,9 @@ def make_data_dir(root: Path, n_per_task: int = 24, seed: int = 0) -> Path:
             elif t == "gqa":
                 tasks[t].append(Item(f"{t}:{i}", t, str(ip.relative_to(root)), "what color is the cat ?",
                                      ["red" if i % 3 else "blue"], True, cluster, {}))
+            elif t == "textvqa":  # 10 human answers, as in TextVQA
+                tasks[t].append(Item(f"{t}:{i}", t, str(ip.relative_to(root)), "what does the sign say ?",
+                                     ["stop"] * 7 + ["halt"] * 3, True, cluster, {"set_name": "val"}))
             else:
                 ans = i % 3 != 0
                 tasks[t].append(Item(f"{t}:{i}", t, str(ip.relative_to(root)), "how many cat ?",
