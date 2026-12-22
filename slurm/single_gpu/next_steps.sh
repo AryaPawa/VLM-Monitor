@@ -25,7 +25,7 @@ if [[ -z ${SKIP_G0:-} ]]; then
     echo "[next] prereg/G0_preregistration.md is not marked COMMITTED: pull the latest main first" >&2; exit 1; }
   git diff --quiet HEAD -- prereg/ || {
     echo "[next] prereg/ has local edits: the analysis must use the committed thresholds (git checkout prereg/)" >&2; exit 1; }
-  n=0; for M in $MODELS; do n=$((n + $(find "$RES/g0/$M" -path '*/merged/arrays.npz' 2>/dev/null | wc -l))); done
+  n=0; for M in $MODELS; do n=$((n + $({ find "$RES/g0/$M" -path '*/merged/arrays.npz' 2>/dev/null || true; } | wc -l))); done
   want=$((12 * $(wc -w <<< "$MODELS")))
   [[ $n -ge $want ]] || { echo "[next] only $n of $want G0 cells have merged/arrays.npz under $RES/g0" >&2; exit 1; }
   A=$(CRA_MODELS="$MODELS" sbatch --parsable --export=ALL -A "$ACCOUNT" -p "$CPU_PART" slurm/g0_analysis.sbatch)

@@ -5,6 +5,8 @@
 Rows are de-duplicated by item_id (first committed wins) and sorted by item_id, so the
 output is identical however many shards or restarts produced it. A cell is "complete"
 when every manifest item is present; incomplete cells fail unless --allow-incomplete.
+A cell where more than 2% of items raised an error also fails: a smoke shard has too few items per
+cell for the runner's own error check, so this is what stops a broken cell before the full run.
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cra.runner.run_cells import cell_name, load_items
+from cra.runner.run_cells import MAX_ERROR_RATE, cell_name, load_items
 from cra.utils.chunkstore import ChunkStore, pack_ragged, unpack_ragged
 from cra.utils.config import load_paths, load_yaml
 from cra.utils.logging import log
@@ -89,7 +91,7 @@ def main() -> None:
     data_dir = Path(args.data_dir) if args.data_dir else paths["data_dir"]
     results_dir = Path(args.results_dir) if args.results_dir else paths["results_dir"] / exp["name"]
     items_by_task = load_items(exp, data_dir)
-    bad = []
+    bad, broken = [], []
     for cell in exp["cells"]:
         if cell.get("models") and args.model not in cell["models"]:
             continue
@@ -105,6 +107,11 @@ def main() -> None:
         log("cell_merged", model=args.model, **s)
         if s["n_missing"] > 0:
             bad.append(cell_name(cell))
+        if s["n_errors"] > MAX_ERROR_RATE * max(s["n_rows"], 1):
+            broken.append(f"{cell_name(cell)} ({s['n_errors']}/{s['n_rows']})")
+    if broken:
+        raise SystemExit(f"cells with item errors for {args.model}: {broken}. See the item_error lines in the shard "
+                         "logs. Errored items count as done: after fixing the cause, delete those cell folders and rerun")
     if bad and not args.allow_incomplete:
         raise SystemExit(f"incomplete cells for {args.model}: {bad} (rerun the GPU job; it resumes)")
 
