@@ -16,17 +16,18 @@ If you put data or results on scratch, export the same variables as before first
 
 What it does, in order:
 
-1. Checks that `prereg/G0_preregistration.md` says `Status: COMMITTED`, that `prereg/` has no local edits,
+1. Downloads TextVQA once on the login node (about 1 GB; skipped if `data/manifests/textvqa.jsonl` exists).
+   This comes first, so a failed download leaves no job behind.
+2. Checks that `prereg/G0_preregistration.md` says `Status: COMMITTED`, that `prereg/` has no local edits,
    and that all 36 G0 cells have `merged/arrays.npz`. It stops with a message if not.
-2. Submits `slurm/g0_analysis.sbatch` to the CPU partition (16 CPUs, 64 GB, up to 4 h, no GPU). Output:
+3. Submits `slurm/g0_analysis.sbatch` to the CPU partition (16 CPUs, 64 GB, up to 4 h, no GPU). Output:
    `results/g0/analysis/G0_decision.md` (the pre-registered GO / AMBIGUOUS / NO-GO) plus per-model JSON.
-3. Downloads TextVQA once on the login node (about 1 GB; skipped if `data/manifests/textvqa.jsonl` exists).
 4. Runs `slurm/single_gpu/launch_exp1.sh` for all three models. Per model: copy the 12 G0 cells (CPU, minutes)
    -> 4 one-GPU smoke shards (first 32 items of every cell) -> smoke merge -> 4 one-GPU full shards -> merge,
    accuracy report and frontier tables. Roughly 7 to 10 GPU-hours in total; 0.5 to 1 hour per full
    shard, plus queue time.
 
-Steps 2 and 4 run at the same time. Watch with `squeue -u $USER` and `tail -f logs/*.log` (the
+Steps 3 and 4 run at the same time. Watch with `squeue -u $USER` and `tail -f logs/*.log` (the
 `chunk_committed` lines give an ETA per cell). Rerunning the command resumes; `SKIP_G0=1` or `SKIP_EXP1=1`
 runs only the other half.
 

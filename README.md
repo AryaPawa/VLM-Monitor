@@ -35,7 +35,8 @@ then an estimated 1 hour or less per model).
 * A Linux cluster with SLURM, one node with 3 GPUs (H100 80 GB; A100 80 GB also works), and
   conda (Miniforge or Anaconda) on the login node.
 * Internet on the login node (downloads). Compute nodes can be offline.
-* About 60 GB of disk for weights (`hf_cache/`), 25 GB for data (`data/`), and 40 GB for results.
+* About 60 GB of disk for weights (`hf_cache/`), 25 GB for data (`data/`), and 40 GB for
+  the G0 results. Exp 1 adds about 140 GB (hidden states of 43 model-configurations, as chunks and merged).
 * No Hugging Face token is needed (all three models and all datasets are public).
 
 ## 1. Setup (login node, about 10 minutes)

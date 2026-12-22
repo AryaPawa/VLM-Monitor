@@ -41,6 +41,7 @@ CHA_HF = "sungguk/visual-answerability"
 # which datasets 4.x no longer runs. Only the validation shards are downloaded (~1 GB).
 TEXTVQA_HF = "lmms-lab/textvqa"
 TEXTVQA_VAL_FILES = "data/validation-*.parquet"
+TEXTVQA_VAL_ROWS = 5000
 
 SEED = 20261214
 GQA_N = 3000
@@ -338,9 +339,16 @@ def prepare_textvqa(data_dir: Path) -> dict:
     from datasets import load_dataset
 
     cache = str(data_dir / "hf_datasets")
-    ds = load_dataset(TEXTVQA_HF, data_files={"validation": TEXTVQA_VAL_FILES}, split="validation", cache_dir=cache)
+    # The dataset card declares train, validation and test, but only the validation files are fetched.
+    # `datasets` reports the two absent splits as an ExpectedMoreSplitsError, so its check is off. That also
+    # drops its row-count check, so the count is checked here: a different one would change the sample below.
+    ds = load_dataset(TEXTVQA_HF, data_files={"validation": TEXTVQA_VAL_FILES}, split="validation", cache_dir=cache,
+                      verification_mode="no_checks")
     require_columns(ds, {"question_id", "image_id", "question", "answers", "image"}, "TextVQA")
     n_total = len(ds)
+    if n_total != TEXTVQA_VAL_ROWS:
+        raise ValueError(f"TextVQA validation has {n_total} rows, expected {TEXTVQA_VAL_ROWS}: incomplete download "
+                         "or a changed dataset, and the 2,000 sampled questions would differ")
     rng = np.random.default_rng(SEED)
     idx = np.sort(rng.choice(n_total, size=min(TEXTVQA_N, n_total), replace=False))
     sub = ds.select(idx.tolist())

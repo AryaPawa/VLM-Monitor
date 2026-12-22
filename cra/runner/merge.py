@@ -46,6 +46,13 @@ def merge_cell(cell_dir: Path, expected_ids: list[str] | None, num_shards: int |
             for k in RAGGED:
                 ragged[k][iid] = rg[k][i]
     ids = sorted(rows)
+    # An errored item is stored as zeros; when its whole chunk failed (e.g. a bad image alone in a shard's last
+    # chunk) the writer could not know the hidden size and used width 1. Give such rows the cell's real shape.
+    for k in DENSE:
+        good = next((dense[k][i] for i in ids if not rows[i].get("error")), None)
+        for i in ids:
+            if good is not None and rows[i].get("error") and dense[k][i].shape != good.shape:
+                dense[k][i] = np.zeros_like(good)
     missing = sorted(set(expected_ids or []) - set(ids))
     out_arrays = {k: np.stack([dense[k][i] for i in ids]) if ids else np.zeros(0) for k in DENSE}
     for k in RAGGED:
