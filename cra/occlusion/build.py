@@ -40,7 +40,7 @@ import numpy as np
 from PIL import Image
 
 from cra.data.download import COCO_ANN_URL, COCO_IMG_URLS, POPE_URL, check_image, fetch, read_jsonl
-from cra.data.tasks import Item, write_manifest
+from cra.data.tasks import Item, load_manifest, write_manifest
 from cra.utils.config import load_paths, load_yaml
 from cra.utils.logging import log
 from cra.utils.seeding import item_rng, stable_int
@@ -313,7 +313,12 @@ def check_frozen(manifest: Path, expected: str) -> None:
     got = hashlib.sha256(manifest.read_bytes().replace(b"\r\n", b"\n")).hexdigest()  # same on Windows
     if got != expected:
         raise SystemExit(f"{manifest} is not the pre-registered item list\n  got      {got}\n  expected {expected}")
-    log("occlusion_manifest_ok", sha256=got)
+    root = manifest.parents[1]
+    files = {f for it in load_manifest(manifest) for f in (it.image_path, it.meta["mask_path"]) if f}
+    lost = sorted(f for f in files if not (root / f).exists())
+    if lost:
+        raise SystemExit(f"{len(lost)} of {len(files)} pictures are missing under {root}, e.g. {lost[0]}: rebuild with --force")
+    log("occlusion_manifest_ok", sha256=got, n_files=len(files))
 
 
 def main() -> None:

@@ -2,6 +2,7 @@
 # Commit together with prereg/occlusion_preregistration.md BEFORE the analysis is run.
 seed: 20261222
 alpha: 0.05                 # one-sided, Holm-corrected over 2 endpoints x 3 models
+models: [llava15_7b, qwen25vl_7b, qwen3vl_8b]   # no verdict before all three are analysed
 min_models: 2               # "in >= 2 of 3 models"
 min_delta: 0.05             # the P3 margin of plan v2.1
 n_boot: 10000               # paired image-cluster bootstrap
@@ -12,9 +13,11 @@ probe_pca: 256
 probe_C_grid: [0.01, 0.1, 1.0]
 budget_11: 0.111            # endpoint O2 pools these operators at this budget
 operators_11: [random, pool, divprune, fastv]
-min_minority_rows: 200      # per model and endpoint: rows of the rarer label inside usable strata
+n_items: 8000               # questions per setting; the analysis refuses a partial (smoke) merge
+min_matched_pairs: 200      # per model and endpoint: a model with fewer matched pairs does not count
 removed_by_compressor_max_kept: 0.25   # secondary: drop questions whose object the compressor itself removed
 human_check_n: 100                     # covered pictures a person has to look at before anything is scored
+human_check_ids_sha256: 1aa682d1e978c708bc4edc83abb5a070e78f6db1bec63896ebfbbafd407fe0b7   # which 100
 human_check_max_visible: 0.10          # above this share the image set is rebuilt; the analysis refuses to run
 # sha256 of <data>/occlusion/manifests/pope_adv.jsonl: the exact 8,000 questions (cra.occlusion.build checks it)
 manifest_sha256: ab0b547f52340b25a8ba27bca820d70bab09aa5e5428d6ca9b6a74194bcc27de
