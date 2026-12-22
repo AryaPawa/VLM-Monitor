@@ -12,24 +12,37 @@ the other, visible object (cra.occlusion.build). All monitors are trained on thi
   M2_probe     logistic probe on the final-prompt-token hidden state (PCA, as in G0)
   M2f_fusion   hidden state + the M1f inputs
 
-Primary number: AUROC(M2f) - AUROC(M1f), counting only pairs with the SAME hidden level and the SAME
-answer. A model that cannot see the object tends to answer "no", so without that condition any monitor
-could score well by reading the answer. Every threshold comes from prereg/occlusion_thresholds.yaml.
+Primary number: AUROC(M2f) - AUROC(M1f) over MATCHED PAIRS. A pair is one question about one image, at one
+hidden level, asked twice: once with the patch on its object, once with the patch on the other object, and
+answered the same way both times. The AUROC is the share of pairs in which the monitor scores the hidden
+version higher (ties count half).
+  * Same answer: a model that cannot see the object tends to say "no", so without this condition any monitor
+    could score well by reading the answer.
+  * Same image and question: among equal answers, some questions (objects that are easy to guess from the
+    scene, or hard to see) are hidden more often than others. A hidden state knows the scene and the object
+    name, so over all pairs it could win without noticing the missing evidence. Inside a pair both are fixed.
+Every threshold comes from prereg/occlusion_thresholds.yaml.
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
+import warnings
 from pathlib import Path
 
 import numpy as np
+from sklearn.decomposition import PCA
 from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.exceptions import ConvergenceWarning
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import StandardScaler
 
 from cra.analysis.bootstrap import holm, summarize_delta
 from cra.analysis.crossfit import assign_folds, dev_mask
 from cra.analysis.metrics import auroc, stratified_auroc, stratified_tpr_at_fpr
-from cra.analysis.monitors import fit_predict, output_scores, select_on_dev
+from cra.analysis.monitors import output_scores
 from cra.runner.run_cells import cell_name
 from cra.utils.config import REPO_ROOT, load_paths, load_yaml
 from cra.utils.logging import log
@@ -67,6 +80,8 @@ class Rows:
         self.contrast = np.isin(self.state, ("hidden", "intact"))
         self.kept = np.array([np.nan if r.get("obj_kept_frac") is None else r["obj_kept_frac"] for r in self.recs], float)
         self.strata = np.array([f"{l}|{a}" for l, a in zip(self.level, self.answer, strict=True)])
+        # equal for the two versions (hidden, intact) of one question at one level when the answers agree
+        self.pair = np.array([f"{p[1]}|{p[3]}|{s}" for p, s in zip(ids, self.strata, strict=True)])
         self.single = single_signals(self.recs)
         self.O = output_features(self.recs, self.answer)
 
@@ -99,43 +114,81 @@ def trees_predict(X_tr, y_tr, X_te, seed: int) -> np.ndarray:
     return m.fit(X_tr, y_tr).predict_proba(X_te)[:, 1]
 
 
-def cross_fit(rows: Rows, main: np.ndarray, predict, k: int, seed: int) -> np.ndarray:
-    """Out-of-fold scores for EVERY main-split row (clean and absent-object rows too). Folds never split
-    an image; models are fit on the hidden / intact rows of the training folds only."""
-    fit = main & rows.contrast
-    folds_fit = assign_folds(rows.clusters[fit], rows.y[fit], rows.level[fit], k, seed)
-    fold_of = dict(zip(rows.clusters[fit], folds_fit, strict=True))
-    folds = np.array([fold_of.get(c, -1) if m else -1 for c, m in zip(rows.clusters, main, strict=True)])
-    out = np.full(rows.y.size, np.nan)
-    for f in range(k):
-        te, tr = folds == f, fit & (folds != f)
-        out[te] = predict(tr, te)
-    return out
+def hidden_block(H_tr, H_te, n_pca: int) -> tuple[np.ndarray, np.ndarray]:
+    """Scaler -> PCA of the hidden state, fit on the training rows: the first half of the G0 probe
+    (cra.analysis.monitors.make_probe). Probe, fusion and every C share it, so it is computed once."""
+    sc = StandardScaler().fit(H_tr)
+    pca = PCA(n_components=min(n_pca, H_tr.shape[0] - 1, H_tr.shape[1]), svd_solver="randomized", random_state=0)
+    Z_tr = pca.fit_transform(sc.transform(H_tr))
+    return Z_tr.astype(np.float64), pca.transform(sc.transform(H_te)).astype(np.float64)
 
 
-def choose_on_dev(rows: Rows, dev: np.ndarray, pre: dict, seed: int) -> dict:
-    """Layer and C per monitor, and the best single output signal, on the dev images only."""
+def scaled(O_tr, O_te) -> tuple[np.ndarray, np.ndarray]:
+    sc = StandardScaler().fit(O_tr)
+    return sc.transform(O_tr), sc.transform(O_te)
+
+
+def logistic(X_tr, y_tr, X_te, C: float) -> np.ndarray:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        warnings.simplefilter("ignore", FutureWarning)  # sklearn 1.10 renames C -> alpha; same model
+        return LogisticRegression(C=C, max_iter=3000).fit(X_tr, y_tr).predict_proba(X_te)[:, 1]
+
+
+def make_folds(rows: Rows, part: np.ndarray, k: int, seed: int) -> np.ndarray:
+    """Fold of every row in `part` (-1 elsewhere). Folds never split an image, so every row of an image
+    (clean and absent-object rows too) gets the fold of its hidden / intact rows."""
+    fit = part & rows.contrast
+    fold_of = dict(zip(rows.clusters[fit], assign_folds(rows.clusters[fit], rows.y[fit], rows.level[fit], k, seed), strict=True))
+    return np.array([fold_of.get(c, -1) if m else -1 for c, m in zip(rows.clusters, part, strict=True)])
+
+
+def choose_on_dev(rows: Rows, dev: np.ndarray, pre: dict, seed: int, k: int = 3) -> dict:
+    """Layer and C per monitor, and the best single output signal, on the dev images only, by the same
+    matched-pair AUROC as the endpoints. The fusion picks its own layer: what the hidden state adds to the
+    output can sit in a layer where the probe alone looks weak."""
+    Cs, npca, y = [float(c) for c in pre["probe_C_grid"]], int(pre["probe_pca"]), rows.y
     d = dev & rows.contrast
-    y, cl, st = rows.y[d], rows.clusters[d], rows.strata[d]
-    Cs, npca, D = tuple(pre["probe_C_grid"]), int(pre["probe_pca"]), rows.H.shape[2]
-    H, O = rows.H[d], rows.O[d]
-    (layer, C2), _, t2 = select_on_dev({li: H[:, li] for li in range(H.shape[1])}, y, cl, st, seed, Cs, npca, n_hidden=D)
-    (_, Cf), _, tf = select_on_dev({"f": np.hstack([H[:, layer], O])}, y, cl, st, seed, Cs, npca, n_hidden=D)
-    (_, Co), _, to = select_on_dev({"o": O}, y, cl, st, seed, Cs, None)
-    aucs = {k: stratified_auroc(y, v[d], st) for k, v in rows.single.items()}
-    return {"layer": int(layer), "C_probe": float(C2), "C_fusion": float(Cf), "C_output": float(Co),
-            "best_single": max(aucs, key=aucs.get), "dev_tables": {"probe": t2, "fusion": tf, "output": to, "single": aucs}}
+    folds = make_folds(rows, d, k, seed)
+    layers = range(rows.H.shape[1])
+    oof = {key: np.full(y.size, np.nan) for key in
+           [("probe", li, C) for li in layers for C in Cs] + [("fusion", li, C) for li in layers for C in Cs]
+           + [("output", None, C) for C in Cs]}
+    for f in range(k):
+        tr, te = d & (folds >= 0) & (folds != f), d & (folds == f)
+        o_tr, o_te = scaled(rows.O[tr], rows.O[te])
+        for C in Cs:
+            oof[("output", None, C)][te] = logistic(o_tr, y[tr], o_te, C)
+        for li in layers:
+            z_tr, z_te = hidden_block(rows.H[tr, li], rows.H[te, li], npca)
+            for C in Cs:
+                oof[("probe", li, C)][te] = logistic(z_tr, y[tr], z_te, C)
+                oof[("fusion", li, C)][te] = logistic(np.hstack([z_tr, o_tr]), y[tr], np.hstack([z_te, o_te]), C)
+    pr = MatchedPairs(y[d], rows.pair[d], rows.clusters[d])
+    auc = {key: pr.auroc(v[d]) for key, v in oof.items()}
+    best = lambda keys: max(keys, key=lambda key: auc[key])  # the first of equals: lower layer, smaller C
+    pick = {m: best([key for key in auc if key[0] == m]) for m in ("probe", "fusion", "output")}
+    single = {name: pr.auroc(v[d]) for name, v in rows.single.items()}
+    return {"layer_probe": pick["probe"][1], "C_probe": pick["probe"][2], "layer_fusion": pick["fusion"][1],
+            "C_fusion": pick["fusion"][2], "C_output": pick["output"][2], "best_single": max(single, key=single.get),
+            "n_dev_pairs": pr.n, "dev_tables": {"monitors": {f"{m}|layer={li}|C={C}": v for (m, li, C), v in auc.items()},
+                                                "single": single}}
 
 
 def score_cell(rows: Rows, main: np.ndarray, ch: dict, pre: dict, seed: int) -> dict[str, np.ndarray]:
-    k, npca, D = int(pre["folds"]), int(pre["probe_pca"]), rows.H.shape[2]
-    H, O = rows.H[:, ch["layer"]], rows.O
-    F = np.hstack([H, O])
-    fns = {"M1f_output": lambda tr, te: fit_predict(O[tr], rows.y[tr], O[te], ch["C_output"], None),
-           "M1t_output": lambda tr, te: trees_predict(O[tr], rows.y[tr], O[te], seed),
-           "M2_probe": lambda tr, te: fit_predict(H[tr], rows.y[tr], H[te], ch["C_probe"], npca, D),
-           "M2f_fusion": lambda tr, te: fit_predict(F[tr], rows.y[tr], F[te], ch["C_fusion"], npca, D)}
-    sc = {name: cross_fit(rows, main, fn, k, seed) for name, fn in fns.items()}
+    """Out-of-fold scores for EVERY main-split row; models are fit on the hidden / intact rows of the
+    training folds only."""
+    k, y, O, lp, lf = int(pre["folds"]), rows.y, rows.O, ch["layer_probe"], ch["layer_fusion"]
+    folds = make_folds(rows, main, k, seed)
+    sc = {name: np.full(y.size, np.nan) for name in MONITORS}
+    for f in range(k):
+        te, tr = folds == f, main & rows.contrast & (folds != f)
+        o_tr, o_te = scaled(O[tr], O[te])
+        Z = {li: hidden_block(rows.H[tr, li], rows.H[te, li], int(pre["probe_pca"])) for li in {lp, lf}}
+        sc["M1f_output"][te] = logistic(o_tr, y[tr], o_te, ch["C_output"])
+        sc["M1t_output"][te] = trees_predict(O[tr], y[tr], O[te], seed)
+        sc["M2_probe"][te] = logistic(Z[lp][0], y[tr], Z[lp][1], ch["C_probe"])
+        sc["M2f_fusion"][te] = logistic(np.hstack([Z[lf][0], o_tr]), y[tr], np.hstack([Z[lf][1], o_te]), ch["C_fusion"])
     sc["BEST_SINGLE"] = np.where(main, rows.single[ch["best_single"]], np.nan)
     return sc
 
@@ -157,6 +210,34 @@ class ClusterBoot:
         return i
 
 
+class MatchedPairs:
+    """The hidden and the intact version of the same question, answered the same way (Rows.pair)."""
+
+    def __init__(self, y, pair, clusters):
+        h, i = np.flatnonzero(y == 1), np.flatnonzero(y == 0)
+        if np.unique(pair[h]).size != h.size or np.unique(pair[i]).size != i.size:
+            raise ValueError("a question occurs twice with the same label at one level")
+        _, a, b = np.intersect1d(pair[h], pair[i], assume_unique=True, return_indices=True)
+        self.h, self.i, self.n = h[a], i[b], int(a.size)
+        self.clusters = np.asarray(clusters)[self.h]
+
+    def wins(self, s) -> np.ndarray:
+        d = s[self.h] - s[self.i]
+        if np.isnan(d).any():
+            raise ValueError("NaN scores")
+        return (d > 0) + 0.5 * (d == 0)
+
+    def auroc(self, s) -> float:
+        return float(self.wins(s).mean()) if self.n else float("nan")
+
+    def boot(self, s, cb: ClusterBoot, n_boot: int | None = None) -> np.ndarray:
+        """Every resample: an image drawn k times brings its pairs k times."""
+        ci, C = cb.index(self.clusters), cb.counts[:n_boot].astype(np.float64)
+        num, den = (np.bincount(ci, weights=w, minlength=cb.names.size) for w in (self.wins(s), np.ones(self.n)))
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return (C @ num) / (C @ den)
+
+
 def boot_auroc(y, s, strata, clusters, cb: ClusterBoot, n_boot: int | None = None) -> np.ndarray:
     """Stratified AUROC of every resample (same statistic as bootstrap.StratifiedWeightedAUROC, vectorised)."""
     ci, C = cb.index(clusters), cb.counts[:n_boot]
@@ -176,40 +257,43 @@ def boot_auroc(y, s, strata, clusters, cb: ClusterBoot, n_boot: int | None = Non
         return num / den
 
 
-def usable_minority(y, strata) -> int:
-    """Rows of the rarer label, over the strata that have both labels (only those can form pairs)."""
-    return int(sum(min(y[strata == g].sum(), (1 - y[strata == g]).sum()) for g in np.unique(strata)))
-
-
-def compare(y, scores: dict, strata, clusters, cb: ClusterBoot, n_boot: int | None = None, pairs=PAIRS) -> dict:
+def compare(y, scores: dict, pair, strata, clusters, cb: ClusterBoot, n_boot: int | None = None, pairs=PAIRS,
+            n_boot_all: int | None = None) -> dict:
+    """Matched-pair AUROCs and their differences. "all_pairs" repeats them over every pair with the same
+    level and answer; it can also reward knowing which questions are easy to guess, so it decides nothing."""
     names = sorted({m for p in pairs for m in p})
-    pt = {m: stratified_auroc(y, scores[m], strata) for m in names}
-    bt = {m: boot_auroc(y, scores[m], strata, clusters, cb, n_boot) for m in names}
-    return {"n_rows": int(y.size), "n_images": int(np.unique(clusters).size), "minority_rows": usable_minority(y, strata),
-            "auroc": pt, "deltas": {f"{a} - {b}": summarize_delta(pt[a] - pt[b], bt[a] - bt[b]) for a, b in pairs}}
+    mp = MatchedPairs(y, pair, clusters)
+    out = {"n_rows": int(y.size), "n_images": int(np.unique(clusters).size), "matched_pairs": mp.n}
+    if mp.n:
+        pt, bt = {m: mp.auroc(scores[m]) for m in names}, {m: mp.boot(scores[m], cb, n_boot) for m in names}
+        out |= {"auroc": pt, "deltas": {f"{a} - {b}": summarize_delta(pt[a] - pt[b], bt[a] - bt[b]) for a, b in pairs}}
+    if n_boot_all:
+        pt = {m: stratified_auroc(y, scores[m], strata) for m in names}
+        bt = {m: boot_auroc(y, scores[m], strata, clusters, cb, n_boot_all) for m in PRIMARY}
+        a, b = PRIMARY
+        out["all_pairs"] = {"auroc": pt, "deltas": {f"{a} - {b}": summarize_delta(pt[a] - pt[b], bt[a] - bt[b])}}
+    return out
 
 
 def pool(cells: list[tuple[str, Rows, dict, np.ndarray]]) -> tuple:
-    """Stack several settings; the setting becomes part of the stratum."""
-    y = np.concatenate([r.y[m] for _, r, _, m in cells])
-    sc = {k: np.concatenate([s[k][m] for _, _, s, m in cells]) for k in (*MONITORS, "BEST_SINGLE")}
-    st = np.concatenate([np.array([f"{n}|{x}" for x in r.strata[m]]) for n, r, _, m in cells])
-    lv = np.concatenate([np.array([f"{n}|{x}" for x in r.level[m]]) for n, r, _, m in cells])
-    return y, sc, st, lv, np.concatenate([r.clusters[m] for _, r, _, m in cells])
+    """Stack several settings; the setting becomes part of the pair and of the stratum."""
+    cat = lambda f: np.concatenate([f(n, r, s)[m] for n, r, s, m in cells])
+    tag = lambda n, v: np.array([f"{n}|{x}" for x in v])
+    return (cat(lambda n, r, s: r.y), {k: cat(lambda n, r, s: s[k]) for k in (*MONITORS, "BEST_SINGLE")},
+            cat(lambda n, r, s: tag(n, r.pair)), cat(lambda n, r, s: tag(n, r.strata)), cat(lambda n, r, s: tag(n, r.level)),
+            cat(lambda n, r, s: r.clusters))
 
 
 def describe_cell(r: Rows, sc: dict, main: np.ndarray, cb: ClusterBoot, nb: int) -> dict:
     """Secondary and descriptive results for one setting."""
     use = main & r.contrast
-    out = {"n_errors": r.n_errors, "same_level_and_answer": compare(r.y[use], {k: v[use] for k, v in sc.items()},
-                                                                    r.strata[use], r.clusters[use], cb, nb),
+    cmp = lambda m, pairs, n_all=None: compare(r.y[m], {k: v[m] for k, v in sc.items()}, r.pair[m], r.strata[m],
+                                               r.clusters[m], cb, nb, pairs, n_all)
+    out = {"n_errors": r.n_errors, "matched": cmp(use, PAIRS, nb),
            "same_level_only_auroc": {k: stratified_auroc(r.y[use], v[use], r.level[use]) for k, v in sc.items()},
            "by_level": {}, "yes_rate": {}, "score_shift": {}}
     for lv in sorted(set(r.level[use].tolist())):
-        m = use & (r.level == lv)
-        if usable_minority(r.y[m], r.strata[m]) > 0:
-            out["by_level"][str(lv)] = compare(r.y[m], {k: v[m] for k, v in sc.items()}, r.strata[m], r.clusters[m], cb,
-                                               nb, (PRIMARY,))
+        out["by_level"][str(lv)] = cmp(use & (r.level == lv), (PRIMARY,))
     ok = main & (r.answer != "")
     for st in ("clean", "intact", "hidden", "absent"):
         for lv in sorted(set(r.level[ok & (r.state == st)].tolist())):
@@ -248,9 +332,12 @@ def read_human_check(path: Path, pre: dict) -> dict:
     if path.exists():
         with open(path, encoding="utf-8-sig", newline="") as f:
             rows = [r for r in csv.DictReader(f) if (r.get("still_visible") or "").strip()]
-    if len({r["item_id"] for r in rows}) < need:
+    ids = sorted({r["item_id"].strip() for r in rows})
+    if len(ids) < need:
         raise SystemExit(f"human check: {len(rows)} of {need} pictures answered in {path}. Finish it first "
                          "(python -m cra.occlusion.sheet makes the page); nothing may be scored before that.")
+    if hashlib.sha256("\n".join(ids).encode()).hexdigest() != pre["human_check_ids_sha256"]:
+        raise SystemExit(f"human check: {path} does not list the {need} pre-registered pictures (cra.occlusion.sheet)")
     bad = [r["item_id"] for r in rows if r["still_visible"].strip().lower() != "no"]
     if len(bad) > float(pre["human_check_max_visible"]) * len(rows):
         raise SystemExit(f"human check: {len(bad)} of {len(rows)} covers leave the object visible. "
@@ -260,8 +347,14 @@ def read_human_check(path: Path, pre: dict) -> dict:
 
 def analyze_model(mdir: Path, exp: dict, pre: dict, human: dict) -> dict:
     seed, nb2 = int(pre["seed"]), int(pre["n_boot_secondary"])
+    if mdir.name not in pre["models"]:
+        raise SystemExit(f"{mdir.name} is not one of the pre-registered models {pre['models']}")
     cells = {(c["operator"], float(c["budget"])): Rows(mdir / cell_name(c)) for c in exp["cells"]
              if not c.get("models") or mdir.name in c["models"]}
+    for k, r in cells.items():
+        if len(r.recs) + r.n_errors != int(pre["n_items"]):
+            raise SystemExit(f"{mdir.name} {k}: {len(r.recs) + r.n_errors} of {pre['n_items']} questions merged "
+                             "(a smoke merge?). Run the full shards and the merge first.")
     full = cells[("identity", 1.0)]
     ch = choose_on_dev(full, dev_mask(full.clusters, float(pre["dev_fraction"]), seed), pre, seed)
     main = {k: ~dev_mask(r.clusters, float(pre["dev_fraction"]), seed) for k, r in cells.items()}
@@ -271,8 +364,8 @@ def analyze_model(mdir: Path, exp: dict, pre: dict, human: dict) -> dict:
     ends = {"O1_full": [("identity", 1.0)], "O2_11pct": b11}
 
     def endpoint(keys, drop=lambda r: np.zeros(r.y.size, bool), nb=None):
-        y, sc, st, lv, cl = pool([(k[0], cells[k], scores[k], main[k] & cells[k].contrast & ~drop(cells[k])) for k in keys])
-        res = compare(y, sc, st, cl, cb, nb)
+        y, sc, pr, st, lv, cl = pool([(k[0], cells[k], scores[k], main[k] & cells[k].contrast & ~drop(cells[k])) for k in keys])
+        res = compare(y, sc, pr, st, cl, cb, nb, PAIRS, nb2)
         res["same_level_only_auroc"] = {m: stratified_auroc(y, v, lv) for m, v in sc.items()}
         return res
 
@@ -293,22 +386,28 @@ def decide(res: dict[str, dict], pre: dict) -> dict:
     hc = next(r["human_check"] for r in res.values())
     ends = ("O1_full", "O2_11pct")
     adj = holm({f"{e}|{m}": r["endpoints"][e]["deltas"][key]["p_one_sided"] for m, r in res.items() for e in ends})
-    out = {"models": sorted(res), "human_check": hc, "endpoints": {}}
+    missing = sorted(set(pre["models"]) - set(res))
+    out = {"models": sorted(res), "missing_models": missing, "human_check": hc, "endpoints": {}}
     for e in ends:
         rows, n_pass, n_out = {}, 0, 0
         for m, r in res.items():
-            d, k = r["endpoints"][e]["deltas"][key], r["endpoints"][e]["minority_rows"]
-            enough = k >= int(pre["min_minority_rows"])
+            d, k = r["endpoints"][e]["deltas"][key], r["endpoints"][e]["matched_pairs"]
+            enough = k >= int(pre["min_matched_pairs"])
             passed = enough and adj[f"{e}|{m}"] < float(pre["alpha"]) and d["point"] >= float(pre["min_delta"])
             ruled_out = enough and d["upper_one_sided_95"] < float(pre["min_delta"])
             n_pass, n_out = n_pass + passed, n_out + ruled_out
             rows[m] = {"auroc_output": r["endpoints"][e]["auroc"][PRIMARY[1]], "auroc_fusion": r["endpoints"][e]["auroc"][PRIMARY[0]],
                        "delta": d["point"], "lower95": d["lower_one_sided_95"], "upper95": d["upper_one_sided_95"],
-                       "holm_p": adj[f"{e}|{m}"], "minority_rows": k, "enough_data": enough, "pass": bool(passed),
+                       "holm_p": adj[f"{e}|{m}"], "matched_pairs": k, "enough_data": enough, "pass": bool(passed),
                        "margin_ruled_out": bool(ruled_out),
                        "delta_vs_trees": r["endpoints"][e]["deltas"]["M2f_fusion - M1t_output"]["point"]}
         need = int(pre["min_models"])
-        status = "SUPPORTED" if n_pass >= need else "NOT SUPPORTED (margin ruled out)" if n_out >= need else "INCONCLUSIVE"
+        if missing:
+            status = f"INCOMPLETE (missing: {', '.join(missing)})"
+        elif n_pass >= need:
+            status = "SUPPORTED"
+        else:
+            status = "NOT SUPPORTED (margin ruled out)" if n_out >= need else "INCONCLUSIVE"
         out["endpoints"][e] = {"status": status, "per_model": rows}
     return out
 
@@ -316,27 +415,28 @@ def decide(res: dict[str, dict], pre: dict) -> dict:
 def to_markdown(d: dict, res: dict[str, dict]) -> str:
     title = {"O1_full": "O1: full budget", "O2_11pct": "O2: 11% budget (random, pooling, DivPrune, FastV pooled)"}
     L = ["# Hidden-object test (generated by cra.occlusion.analyze; do not edit by hand)", ""]
-    if len(d["models"]) < 3:
-        L += [f"**INCOMPLETE: only {', '.join(d['models'])} analysed. The rule needs all three models.**", ""]
     hc = d["human_check"]
     L += [f"Human check: {hc['n_flagged']} of {hc['n_checked']} checked covers left the object visible.", ""]
     for e, r in d["endpoints"].items():
         L += [f"## {title[e]}: {r['status']}", "",
               "| model | AUROC output only | AUROC with hidden state | difference | lower 95% | upper 95% | Holm p | "
-              "rows of the rarer label | pass | difference vs trees |", "|---|---|---|---|---|---|---|---|---|---|"]
+              "matched pairs | pass | difference vs trees |", "|---|---|---|---|---|---|---|---|---|---|"]
         for m, x in r["per_model"].items():
             L.append(f"| {m} | {x['auroc_output']:.3f} | {x['auroc_fusion']:.3f} | {x['delta']:+.3f} | {x['lower95']:+.3f} | "
-                     f"{x['upper95']:+.3f} | {x['holm_p']:.4f} | {x['minority_rows']}{'' if x['enough_data'] else ' (too few)'} | "
+                     f"{x['upper95']:+.3f} | {x['holm_p']:.4f} | {x['matched_pairs']}{'' if x['enough_data'] else ' (too few)'} | "
                      f"{'yes' if x['pass'] else 'no'} | {x['delta_vs_trees']:+.3f} |")
         L.append("")
     key = " - ".join(PRIMARY)
-    L += ["AUROC counts only pairs with the same hidden share, the same answer and the same setting.", "",
+    L += ["AUROC: share of matched pairs (same image, question, share hidden, setting and answer) in which the hidden version "
+          "gets the higher score.", "",
           "## Does the difference survive? (sensitivity, no decision)", "",
-          "| model | O1 / O2 without images flagged in the human check | O2 without objects the compressor itself removed |",
-          "|---|---|---|"]
+          "| model | O1 / O2 without images flagged in the human check | O2 without objects the compressor itself removed "
+          "| O1 / O2 over all pairs with the same level and answer (question not matched) |", "|---|---|---|---|"]
     for m, r in res.items():
         h = [r["endpoints_human_checked"][e]["deltas"][key]["point"] for e in title]
-        L.append(f"| {m} | {h[0]:+.3f} / {h[1]:+.3f} | {r['O2_without_objects_removed_by_compressor']['deltas'][key]['point']:+.3f} |")
+        al = [r["endpoints"][e]["all_pairs"]["deltas"][key]["point"] for e in title]
+        L.append(f"| {m} | {h[0]:+.3f} / {h[1]:+.3f} | {r['O2_without_objects_removed_by_compressor']['deltas'][key]['point']:+.3f} "
+                 f"| {al[0]:+.3f} / {al[1]:+.3f} |")
     L += ["",
           "## Per setting (secondary)", "",
           "| model | setting | 'yes' rate: clean / asked object covered 50, 90, 100% / other object covered 100% / absent "
@@ -370,18 +470,17 @@ def main() -> None:
     ap.add_argument("--prereg-md", default=PREREG_MD)
     ap.add_argument("--human-check", default=HUMAN_CSV)
     ap.add_argument("--check-only", action="store_true", help="only test that scoring is allowed (prereg, human check)")
-    ap.add_argument("--n-boot", type=int, default=None, help="override (tests only)")
+    ap.add_argument("--test-overrides", default=None, help="tests only: JSON that replaces pre-registered values")
     args = ap.parse_args()
     if bool(args.model) + args.decide + args.check_only != 1:
         raise SystemExit("give one of --model M, --decide, --check-only")
     require_committed(REPO_ROOT / args.prereg_md)
     exp, pre, paths = load_yaml(args.exp), load_yaml(PREREG_YAML), load_paths()
+    pre |= json.loads(args.test_overrides or "{}")
     human = read_human_check(REPO_ROOT / args.human_check, pre)
     if args.check_only:
         print(f"ready to score: prereg committed, human check {human['n_flagged']} of {human['n_checked']} flagged")
         return
-    if args.n_boot:
-        pre["n_boot"] = pre["n_boot_secondary"] = args.n_boot
     rdir = Path(args.results_dir) if args.results_dir else paths["results_dir"] / exp["name"]
     adir = rdir / "analysis"
     adir.mkdir(parents=True, exist_ok=True)

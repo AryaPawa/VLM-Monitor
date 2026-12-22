@@ -1,7 +1,9 @@
 # Hidden-object test: pre-registration (plan v2.1, Exp 3, world occlusion)
 
-Status: DRAFT 22 Dec 2026. To commit: finish the 100-picture check, then change this line to
-"Status: COMMITTED <date>, before any monitor was scored on these images."
+Status: DRAFT
+
+To commit, change that line to `Status: COMMITTED <date>, before any monitor was scored on these images.`
+
 Machine-readable numbers: `prereg/occlusion_thresholds.yaml` (the analysis reads only that file).
 The analysis refuses to run while this line says DRAFT or the picture check is missing.
 
@@ -16,6 +18,10 @@ it beyond what the model's own output shows? Asked at full budget (O1) and at th
   and its result will be reported whatever they say.
 * The image rules were changed once, after looking at 100 covered pictures and before any model run:
   person, chair and dining table were excluded, because they often stay partly visible or appear twice.
+* The primary number was changed once, in a code review on 22 Dec 2026, still before any model run. It now
+  compares each question with itself (matched pairs) and not with all questions of the same level and answer.
+  On simulated data the old number could show a gain when the hidden state knew only which questions are easy
+  to guess. In the same review the fusion got its own choice of layer; before, it had to use the probe's.
 
 ## Images and questions
 * 500 COCO val2014 images, none of them used by POPE. Each has two target objects A and B of different
@@ -48,20 +54,30 @@ is a reasonable answer to the covered picture; a "yes" is an answer without evid
   the signed yes/no log-odds, each with its own slope per answer.
 * **M2f_fusion**: the same plus the final-prompt-token hidden state (PCA to 256, as in G0).
 * Robustness: M1t_output (M1f's inputs in boosted trees), M2_probe (hidden state only), best single signal.
-* 20% of the images (dev) choose the layer, C and the best single signal, at full budget only. They are not
-  used in any reported number.
+* 20% of the images (dev) choose the layer and C of the probe and of the fusion, C of M1f and the best single
+  signal, all by the matched-pair AUROC below, at full budget only. They are not used in any reported number.
 
 ## Primary endpoints
-AUROC(M2f_fusion) - AUROC(M1f_output), counting only pairs with the same share hidden, the same answer and
-(for O2) the same operator. A model that cannot see the object tends to say "no"; without the
-same-answer condition a monitor could score well by reading the answer.
+AUROC(M2f_fusion) - AUROC(M1f_output) over **matched pairs**. A pair is one question about one image, at one
+share hidden and one setting, asked twice: with the patch on its object (y = 1) and with the patch on the
+other object (y = 0), and answered the same way both times. The AUROC is the share of pairs in which the
+monitor scores the hidden version higher; ties count half.
+* Same answer: a model that cannot see the object tends to say "no"; without this condition a monitor could
+  score well by reading the answer.
+* Same image and question: among equal answers, objects that are easy to guess from the scene are not hidden as
+  often as others. The hidden state knows the scene and the object's name, so over all pairs it could win
+  without noticing the missing evidence. Inside a pair both are fixed.
+
+The two endpoints:
 * **O1**: full budget. **O2**: the four operators at 11.1%, pooled.
+
 Paired bootstrap over images, 10,000 draws; one-sided tests, Holm over 2 endpoints x 3 models.
 
 ## Decision, per endpoint
 * **SUPPORTED**: in at least 2 of 3 models, Holm p < 0.05 and difference >= +0.05.
 * **NOT SUPPORTED (margin ruled out)**: in at least 2 of 3 models the one-sided 95% upper limit is below +0.05.
-* **INCONCLUSIVE**: anything else. A model counts only with at least 200 rows of the rarer label in usable strata.
+* **INCONCLUSIVE**: anything else. A model counts only with at least 200 matched pairs.
+  There is no verdict before all three models are analysed.
 
 If supported, we may say: with the object covered, the hidden state carries information about the missing
 evidence that the output does not show. We may not say that it predicts failures on natural images (that is
@@ -69,10 +85,11 @@ G0), nor that the model "knows"; a probe shows that information is present, not 
 If not supported: the output already shows what a linear probe finds here. That is reported in the same place.
 
 ## Secondary (reported, no decision)
-Difference by share hidden and by setting; score shift from the clean image when the asked object or the
-other object is covered (a specific monitor moves only for the first); "yes" about a fully hidden object:
-share caught at 10% false alarms; hidden object vs absent object among "no" answers; O2 without
-questions whose object the compressor itself removed (at most 25% of its tokens kept); M2f vs M1t. If M2f does
+Difference by share hidden and by setting; the difference over all pairs with the same level and answer (not
+matched on the question, so it can also reward knowing which questions are guessable); score shift from the
+clean image when the asked object or the other object is covered (a specific monitor moves only for the
+first); "yes" about a fully hidden object: share caught at 10% false alarms (not matched either); hidden object
+vs absent object among "no" answers (different objects, so not matched); O2 without questions whose object the compressor itself removed (at most 25% of its tokens kept); M2f vs M1t. If M2f does
 not beat M1t, we say that the gain over M1f may come from M1f being too simple.
 
 ## Picture check
@@ -82,8 +99,9 @@ says whether the object, a part of it or another one like it is still visible. M
 endpoints are repeated without the flagged images.
 
 ## Expected precision
-On simulated results of the same size (500 images, 8,000 questions), the SD of the difference was 0.004 to
-0.012 at full budget and 0.002 to 0.006 at 11%. Real data will differ; the +0.05 margin was not chosen from it.
+On simulated results of the same size (500 images, 8,000 questions) there were about 1,000 to 2,000 matched
+pairs at full budget and 4,000 to 8,000 at 11%, and the SD of the difference was 0.012 to 0.016 and 0.006 to
+0.007. Real data will differ; the +0.05 margin was not chosen from it.
 
 ## Known limits
 A grey rectangle is not a natural occluder, and models may react to it; both labels share the same patched
