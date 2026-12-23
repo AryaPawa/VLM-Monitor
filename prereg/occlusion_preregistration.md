@@ -1,6 +1,6 @@
 # Hidden-object test: pre-registration (plan v2.1, Exp 3, world occlusion)
 
-Status: DRAFT
+Status: COMMITTED 23 Dec 2026, before any monitor was scored on these images.
 
 To commit, change that line to `Status: COMMITTED <date>, before any monitor was scored on these images.`
 
