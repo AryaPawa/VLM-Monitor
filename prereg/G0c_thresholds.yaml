@@ -1,0 +1,41 @@
+# Corrected G0 check (G0c), machine-readable. cra.analysis.g0_corrected reads every number from here.
+# Text and reasons: prereg/G0c_preregistration.md
+models: [llava15_7b, qwen25vl_7b, qwen3vl_8b]
+seed: 20261214              # as G0: same dev images, same folds
+alpha: 0.05                 # one-sided, Holm over the 3 models, separately for each part and tier
+min_models: 2
+n_boot: 10000               # paired image-cluster bootstrap resamples
+dev_fraction: 0.2           # as G0; dev images choose layer, regularisation and model class, and score nothing
+folds: 5
+probe_pca: 256              # as G0
+
+# Regularisation. In G0 every hidden-state monitor chose the smallest C on the grid (0.01), in all three
+# models, so the hidden state was probably under-regularised. The grid now goes four steps lower. The output
+# features keep their own C, so adding the hidden state cannot spoil them.
+hidden_C_grid: [1.0e-6, 1.0e-5, 1.0e-4, 1.0e-3, 1.0e-2]
+output_C_grid: [0.01, 0.1, 1.0, 10.0]
+min_group_rows: 50          # an answer class, object or question word needs this many rows for its own column
+
+# Part A = P0a corrected (full budget, all three tasks)
+a_min_delta: 0.03           # as G0
+a_min_tpr10_gain: 0.05      # as G0
+a_nogo_upper: 0.02          # as G0
+a_min_failures: 900         # as G0
+
+# Part B = P0b corrected (11% budget, POPE questions the model answered "no")
+b_budget: 0.111
+b_operators: [pool, fastv, random]
+b_removed_max_kept_frac: 0.25   # as G0
+b_min_delta: 0.05           # as G0
+b_min_failures: 300         # as G0
+
+# Guards
+answer_only_max_auroc: 0.95 # a test set whose label can be read off the answer alone is refused
+n_items: {pope_adv: 2684, gqa: 3000, answerability: 2000}   # refuses smoke merges
+# G0 as published on 22 Dec 2026 (stratified AUROC, main split). Recomputed from the arrays before anything new
+# is scored: a mismatch means wrong or damaged arrays.
+g0_check_tolerance: 0.003
+g0_published:
+  llava15_7b: {M1f_output_fusion: 0.79493, M2f_fusion: 0.78400, M2_probe: 0.76651, layer: 1, C: 0.01, C_f: 0.01, C_o: 1.0}
+  qwen25vl_7b: {M1f_output_fusion: 0.81196, M2f_fusion: 0.82840, M2_probe: 0.81958, layer: 2, C: 0.01, C_f: 0.01, C_o: 1.0}
+  qwen3vl_8b: {M1f_output_fusion: 0.78880, M2f_fusion: 0.83123, M2_probe: 0.81833, layer: 2, C: 0.01, C_f: 0.01, C_o: 1.0}

@@ -27,6 +27,10 @@ then an estimated 1 hour or less per model).
 > It submits the G0 analysis (CPU partition, about 1 to 4 hours) and the whole Exp 1 chain (roughly 7 to
 > 10 GPU-hours in 1-GPU jobs; see Section 6b), and prints the `tar` command for the small files to send back.
 > Details: [`RUN_NEXT.md`](RUN_NEXT.md). Laptop (Windows) checks: Section 7.
+>
+> **Corrected G0 check (25 Dec 2026).** G0 passed through P0b, but there the output-only monitor was never told the
+> answer and every question had the true answer "yes", so P0b must not be cited as evidence for the hidden state.
+> `cra.analysis.g0_corrected` repeats the test with both flaws removed (CPU only, no new inference): [`RUN_G0C.md`](RUN_G0C.md).
 
 ---
 
@@ -303,7 +307,7 @@ Qwen2.5-VL and Qwen3-VL (including DeepStack and M-RoPE), so the real code paths
 
 ```
 configs/        paths, models (HF ids, pixel budgets), experiments (g0, exp0_smoke), reference accuracies
-prereg/         G0 thresholds (machine-readable) + pre-registration text
+prereg/         thresholds (machine-readable) + pre-registration text: G0, corrected G0 check (G0c), hidden-object test
 cra/data/       downloads, manifests, prompts, answer scoring
 cra/models/     inference adapter (exact stock forward + compression + capture), operators, attention capture, token grid
 cra/runner/     resumable sharded runner, merge, identity gate, accuracy report
