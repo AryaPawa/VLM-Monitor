@@ -1,6 +1,6 @@
 # Corrected G0 check (G0c): pre-registration
 
-Status: DRAFT
+Status: COMMITTED 25 Dec 2026, before any new monitor was scored on the hidden statesCOMMITTED 25 Dec 2026, before any new monitor was scored on the hidden states
 
 To commit, change that line to `Status: COMMITTED <date>, before any new monitor was scored on the hidden states.`
 The analysis refuses to run while it says DRAFT. Numbers: `prereg/G0c_thresholds.yaml` (the code reads only that file).
