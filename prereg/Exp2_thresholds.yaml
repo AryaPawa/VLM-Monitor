@@ -1,0 +1,33 @@
+# Exp 2 (P2: why monitors break under compression), machine-readable. cra.exp2 reads every number from here.
+# Text and reasons: prereg/Exp2_preregistration.md
+models: [llava15_7b, qwen25vl_7b, qwen3vl_8b]
+monitors: [output, fusion, probe]   # each gets its own verdict; the .md says which one is the headline
+seed: 20261214              # as G0 and Exp 1: same dev images
+alpha: 0.05                 # one-sided; divided by the number of models for every bound used in a verdict
+min_models: 2
+n_boot: 10000               # paired image-cluster bootstrap resamples
+
+# Monitors
+dev_fraction: 0.2           # as G0; dev images choose layer and C, and are in no reported number
+folds: 5
+dev_folds: 3
+probe_pca: 256
+hidden_C_grid: [1.0e-6, 1.0e-5, 1.0e-4, 1.0e-3, 1.0e-2]   # as G0c
+output_C_grid: [0.01, 0.1, 1.0, 10.0]                     # as G0c
+min_group_rows: 50          # per configuration: an answer class or word needs this many rows for its own column
+
+# Operating point and decomposition
+target_fpr: 0.10            # per task
+min_group_failures: 20      # a smaller failure group is merged into the largest group of its task
+min_failures_per_fit: 200   # per training fold (plan v2, Section 8.1)
+
+# Regimes: averages over all operators at these budgets
+regimes: {moderate: [0.5, 0.25], severe: [0.111]}
+material_gap: 0.03          # loss of detection at matched false alarms, in FNR (plan: 3 pp)
+material_drift: 0.05        # change of the false-alarm rate of the frozen threshold
+
+# Guards
+n_items: {pope_adv: 2684, gqa: 3000, answerability: 2000, textvqa: 2000}   # refuses smoke merges
+max_dropped_fraction: 0.02  # items with an error in any configuration are dropped from all of them
+kept_ratio_bounds: [0.9, 1.25]  # mean tokens seen / tokens at full budget, relative to the nominal budget
+max_same_as_full: 0.10      # share of rows whose confidence equals the full-budget one to the last bit
