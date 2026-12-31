@@ -17,6 +17,9 @@ from cra.analysis.g0_corrected import features
 from cra.runner.run_cells import cell_name
 
 
+SIGNALS = ("first_tok_prob", "min_tok_prob", "mean_tok_logprob", "first_entropy", "p_yes", "p_no")
+
+
 class BadCell(ValueError):
     pass
 
@@ -75,9 +78,10 @@ def read_cell(mdir: Path, task: str, cfg: tuple[str, float], pre: dict, full: di
         lo, hi = pre["kept_ratio_bounds"]
         if not lo <= ratio <= hi:
             raise BadCell(f"{where}: the model saw {ratio:.2f} x the nominal number of tokens")
-        same = np.mean([r["first_tok_prob"] == q["first_tok_prob"] for r, q in pairs])
+        # all signals together: one saturated confidence (0.99999994, 1.0) is often equal in two honest runs
+        same = np.mean([all(r.get(k) == q.get(k) for k in SIGNALS) for r, q in pairs])
         if same > float(pre["max_same_as_full"]):
-            raise BadCell(f"{where}: {same:.0%} of the confidences are identical to full budget (copied or uncompressed cell?)")
+            raise BadCell(f"{where}: {same:.0%} of the items have the same signals as at full budget (copied or uncompressed cell?)")
     return recs
 
 

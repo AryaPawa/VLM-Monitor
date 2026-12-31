@@ -17,7 +17,7 @@ Measured at the true size on invented labels and hidden states (one CPU core, LL
 Then, in `prereg/Exp2_preregistration.md`, change `Status: DRAFT` to `Status: COMMITTED <date>, before Exp 2 was run on real scores.` on `main`.
 
 ## Laptop (Windows, VS Code PowerShell)
-`$R` is the folder that contains `llava15_7b` and `qwen25vl_7b` (inside the unpacked results: `results\exp1`).
+`$R` is the folder that contains `llava15_7b`, `qwen25vl_7b` and `qwen3vl_8b` (inside the unpacked results: `results\exp1`).
 ```powershell
 cd "C:\path\to\VLM Monitor"
 git checkout main; git pull
@@ -25,10 +25,10 @@ git checkout main; git pull
 $env:PYTHONUTF8 = "1"
 $R = "results\exp1"
 python -m cra.exp2.analyze --check --results-dir $R
-foreach ($m in "llava15_7b","qwen25vl_7b") { python -m cra.exp2.analyze --model $m --monitor output --results-dir $R }
+foreach ($m in "llava15_7b","qwen25vl_7b","qwen3vl_8b") { python -m cra.exp2.analyze --model $m --monitor output --results-dir $R }
 python -m cra.exp2.analyze --decide --results-dir $R
 ```
-The verdict stays INCOMPLETE until Qwen3-VL is there; the tables for the finished models are already final.
+The verdict stays INCOMPLETE until all three models are there; the tables for the finished models are already final.
 
 ## Quartz (CPU partition), in a new clone
 Do not `git pull` in a folder whose jobs are queued or running.

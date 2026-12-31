@@ -11,15 +11,21 @@ A monitor is fitted at full budget and gets a threshold with 10% false alarms. T
 of the damage is a moved **threshold**, a stale **direction**, lost **information**, or a changed **mix** of failure types?
 The answer tells an engineer whether to re-threshold, to refit, or to spend more tokens.
 
-## What had been seen when this was written (25 Dec 2026)
+## What had been seen before the commit (written 25 Dec, updated 31 Dec 2026)
 * All G0 results, and the hidden-object results for LLaVA and Qwen2.5-VL.
 * Exp 1 answers and failure counts for LLaVA and Qwen2.5-VL (all cells) and Qwen3-VL (the 12 cells shared with G0).
 * An **exploratory, output-only** version of parts of this analysis on LLaVA and Qwen2.5-VL: with the threshold frozen at 10% false
   alarms, false alarms at the 11% budget were 32% / 42% (pooling), 17% / 26% (random), 15% / 23% (DivPrune), 30% (resolution, Qwen2.5-VL) and
   10% / 14% (FastV). The moved threshold looked like the main term and the stale direction looked small. **For the output monitor on
   these two models this is therefore a confirmation with fixed rules, not a blind test.**
-* **Not seen**: any hidden-state monitor on any Exp 1 cell outside G0, any monitor on Qwen3-VL at 50% or 25%, any
-  information or mix term. The code was tested on invented labels and hidden states only.
+* **Added 31 Dec**, after the complete results arrived: the corrected G0 check (AMBIGUOUS), the final hidden-object results, and
+  accuracy, failure and abstention rates of all 60 Qwen3-VL cells (labels only).
+* **Not seen**: any monitor on Qwen3-VL outside the 12 cells shared with G0, any hidden-state monitor on any Exp 1 cell outside G0, any
+  information or mix term. The code was tested on invented labels and hidden states, and on 31 Dec on the real records with the
+  labels moved to random other questions (a check that it runs through and finds no gap where none can exist).
+* **Changed 31 Dec, before any real score**: one file check. It called a cell "copied" when more than 10% of the first-token probabilities
+  equalled those of full budget. Qwen3-VL is so confident that 13 to 17% round to the same number at 50%, so three good cells were
+  refused. A cell now counts as copied only when all six confidence signals are equal. No rule, threshold or monitor changed.
 
 ## Data
 The Exp 1 cache: 4 tasks (9,684 questions), full budget and 12 (LLaVA) or 14 (Qwen) compressed configurations, no new inference.
@@ -67,6 +73,7 @@ in its own column (false alarms moved by at least 5 points, bound excludes 0), a
 * **Gate G2 PASS**: in both regimes, one and the same of "threshold", "information", "direction + mix" in at least 2 of 3 models, whether or
   not it is the predicted one.
 * **Headline monitor**: fusion if the corrected G0 check passes, otherwise output. The others are reported beside it.
+  The check came back AMBIGUOUS on 25 Dec, so the headline monitor is **output**.
 
 ## Secondary (reported, no decision)
 All terms per configuration; misses per failure type; AUROC of the frozen and the refitted monitor; the split when the mix of successes

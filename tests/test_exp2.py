@@ -15,7 +15,7 @@ import yaml
 from cra.analysis.metrics import threshold_at_fpr
 from cra.exp2 import analyze as an
 from cra.exp2 import decompose as dc
-from cra.exp2.data import BadCell, Cache, check_model
+from cra.exp2.data import SIGNALS, BadCell, Cache, check_model
 from cra.runner.run_cells import cell_name
 from cra.utils.config import load_yaml
 from tests.fake_results import write_cell
@@ -250,6 +250,19 @@ def test_wrong_cells_are_refused(tmp_path, fault, message):
     with pytest.raises(BadCell, match=message):
         Cache(tmp_path / "mA", exp, pre)
     assert len(check_model(tmp_path / "mA", exp, pre)["problems"]) == 1
+
+
+def test_copied_cells_are_refused_but_saturated_confidences_are_not(tmp_path):
+    """Qwen3-VL at 50%: 13 to 17% of the first-token probabilities round to the same float32 as at full budget."""
+    pre = PRE | {"n_items": {"gqa": 500}}
+    exp = make_files(tmp_path, "mA", seed=0)
+    cell, full = (tmp_path / "mA" / f"gqa__{c}" / "merged" / "records.jsonl" for c in ("pool__b0500", "identity__b1000"))
+    first = {r["item_id"]: r for r in map(json.loads, full.read_text(encoding="utf-8").splitlines())}
+    _edit(cell, lambda r, i: r | {"first_tok_prob": first[r["item_id"]]["first_tok_prob"]})
+    assert check_model(tmp_path / "mA", exp, pre)["problems"] == []
+    _edit(cell, lambda r, i: r | {k: first[r["item_id"]].get(k) for k in SIGNALS})
+    with pytest.raises(BadCell, match="copied or uncompressed"):
+        Cache(tmp_path / "mA", exp, pre)
 
 
 def test_items_stay_aligned_when_one_configuration_lost_some(tmp_path):

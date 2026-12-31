@@ -30,4 +30,4 @@ material_drift: 0.05        # change of the false-alarm rate of the frozen thres
 n_items: {pope_adv: 2684, gqa: 3000, answerability: 2000, textvqa: 2000}   # refuses smoke merges
 max_dropped_fraction: 0.02  # items with an error in any configuration are dropped from all of them
 kept_ratio_bounds: [0.9, 1.25]  # mean tokens seen / tokens at full budget, relative to the nominal budget
-max_same_as_full: 0.10      # share of rows whose confidence equals the full-budget one to the last bit
+max_same_as_full: 0.10      # share of rows whose confidence signals ALL equal the full-budget ones to the last bit
