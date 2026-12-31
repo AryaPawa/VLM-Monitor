@@ -31,6 +31,9 @@ then an estimated 1 hour or less per model).
 > **Corrected G0 check (25 Dec 2026).** G0 passed through P0b, but there the output-only monitor was never told the
 > answer and every question had the true answer "yes", so P0b must not be cited as evidence for the hidden state.
 > `cra.analysis.g0_corrected` repeats the test with both flaws removed (CPU only, no new inference): [`RUN_G0C.md`](RUN_G0C.md).
+>
+> **Exp 2, why monitors break under compression (25 Dec 2026).** `cra.exp2.analyze` splits the loss of a frozen monitor into threshold,
+> stale direction, information and failure mix, from the Exp 1 cache (CPU only): [`RUN_EXP2.md`](RUN_EXP2.md).
 
 ---
 
@@ -307,10 +310,11 @@ Qwen2.5-VL and Qwen3-VL (including DeepStack and M-RoPE), so the real code paths
 
 ```
 configs/        paths, models (HF ids, pixel budgets), experiments (g0, exp0_smoke), reference accuracies
-prereg/         thresholds (machine-readable) + pre-registration text: G0, corrected G0 check (G0c), hidden-object test
+prereg/         thresholds (machine-readable) + pre-registration text: G0, corrected G0 check (G0c), Exp 2, hidden-object test
 cra/data/       downloads, manifests, prompts, answer scoring
 cra/models/     inference adapter (exact stock forward + compression + capture), operators, attention capture, token grid
 cra/runner/     resumable sharded runner, merge, identity gate, accuracy report
+cra/exp2/       Exp 2: checked loading of the Exp 1 cache, frozen and refitted monitors, decomposition, verdicts
 cra/analysis/   metrics, cluster bootstrap, cross-fitting, monitors, DEM features, G0 analysis, gate
 slurm/          sbatch files (1 node x 3 GPUs) + one-shot submit script; single_gpu/ for 1-GPU-per-job clusters
 scripts/        env setup, downloads, GPU check, CPU smoke test
