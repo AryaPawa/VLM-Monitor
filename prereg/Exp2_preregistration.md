@@ -1,6 +1,6 @@
 # Exp 2 pre-registration: why do failure monitors break under compression? (plan v2, P2 and Section 8.1)
 
-Status: DRAFT
+Status: COMMITTED 31 Dec 2026, before Exp 2 was run on real scores.
 
 To commit, change that line to `Status: COMMITTED <date>, before Exp 2 was run on real scores.`
 The analysis refuses to run while it says DRAFT; `--check` (files only, no scores) always runs.
