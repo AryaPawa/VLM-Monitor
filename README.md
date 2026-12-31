@@ -34,6 +34,9 @@ then an estimated 1 hour or less per model).
 >
 > **Exp 2, why monitors break under compression (25 Dec 2026).** `cra.exp2.analyze` splits the loss of a frozen monitor into threshold,
 > stale direction, information and failure mix, from the Exp 1 cache (CPU only): [`RUN_EXP2.md`](RUN_EXP2.md).
+>
+> **Exp 4, a budget-aware monitor and its certificate (31 Dec 2026).** `cra.exp4.analyze` tests whether one monitor that is told the budget carries over to
+> unseen settings, and what n = 100 to 1,000 labels can certify (CPU only, same cache): [`RUN_EXP4.md`](RUN_EXP4.md).
 
 ---
 
@@ -310,11 +313,12 @@ Qwen2.5-VL and Qwen3-VL (including DeepStack and M-RoPE), so the real code paths
 
 ```
 configs/        paths, models (HF ids, pixel budgets), experiments (g0, exp0_smoke), reference accuracies
-prereg/         thresholds (machine-readable) + pre-registration text: G0, corrected G0 check (G0c), Exp 2, hidden-object test
+prereg/         thresholds (machine-readable) + pre-registration text: G0, corrected G0 check (G0c), Exp 2, Exp 4, hidden-object test
 cra/data/       downloads, manifests, prompts, answer scoring
 cra/models/     inference adapter (exact stock forward + compression + capture), operators, attention capture, token grid
 cra/runner/     resumable sharded runner, merge, identity gate, accuracy report
 cra/exp2/       Exp 2: checked loading of the Exp 1 cache, frozen and refitted monitors, decomposition, verdicts
+cra/exp4/       Exp 4: budget-aware monitor and its rivals, transfer test (P4a), certificates from few labels (P4b), gate G4
 cra/analysis/   metrics, cluster bootstrap, cross-fitting, monitors, DEM features, G0 analysis, gate
 slurm/          sbatch files (1 node x 3 GPUs) + one-shot submit script; single_gpu/ for 1-GPU-per-job clusters
 scripts/        env setup, downloads, GPU check, CPU smoke test
