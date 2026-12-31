@@ -10,6 +10,8 @@ What it is and the rules: `prereg/Exp4_preregistration.md`. CPU only, no new inf
 | `--decide` | the result files of all three models | anywhere |
 
 Measured on the real records with made-up labels, one CPU core per model: `output` 15 minutes and 2 GB of memory for each model.
+`fusion`: about 1 hour and 7 GB per model. That is an estimate: the choices on the dev images and the first of 5 folds took 8 minutes with made-up hidden
+states of the true size; reading the arrays from a cluster disk adds to it.
 
 ## Before
 `--check` first: it lists every cell that is not what it should be, and scores nothing.
