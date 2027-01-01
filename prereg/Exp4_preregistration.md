@@ -1,6 +1,6 @@
 # Exp 4 pre-registration: one budget-aware monitor, repaired and certified with few labels (plan v2, P4a, P4b, gate G4)
 
-Status: DRAFT
+Status: COMMITTED 1 Jan 2027, before Exp 4 was run on real labels.
 
 To commit, change that line to `Status: COMMITTED <date>, before Exp 4 was run on real labels.`
 The analysis refuses to run while it says DRAFT; `--check` (files only, no scores) always runs.
