@@ -42,7 +42,7 @@ then an estimated 1 hour or less per model).
 > hidden state on the same questions, once more with the question visible to both sides (CPU only, needs the hidden states): [`RUN_FAIR.md`](RUN_FAIR.md).
 > Each model gets its own verdict. How the earlier experiments are reported model by model: [`prereg/PER_MODEL_2027-01-01.md`](prereg/PER_MODEL_2027-01-01.md).
 >
-> **Exp 3, does the hidden state notice that the evidence is gone? (rules are a draft, not run yet).** `cra.exp3.analyze` compares missed with absent objects by the share of
+> **Exp 3, does the hidden state notice that the evidence is gone? (rules locked 1 Jan 2027, not run yet).** `cra.exp3.analyze` compares missed with absent objects by the share of
 > the object's tokens kept, and unlucky with lucky draws of random pruning (CPU only, needs the hidden states): [`RUN_EXP3.md`](RUN_EXP3.md).
 
 ---

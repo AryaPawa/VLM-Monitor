@@ -1,6 +1,6 @@
 # Experiment 3: does the hidden state notice that the evidence is gone?
 
-Rules: `prereg/Exp3_preregistration.md` (**draft: it does not run before arya locks it**). CPU only, no new inference. **Quartz only**: it needs the hidden states of the POPE cells of Exp 1. It does not wait for the corrected labels: they change no POPE
+Rules: `prereg/Exp3_preregistration.md` (locked on 1 January 2027; one verdict per model). CPU only, no new inference. **Quartz only**: it needs the hidden states of the POPE cells of Exp 1. It does not wait for the corrected labels: they change no POPE
 question.
 
 ## Run, in a new clone

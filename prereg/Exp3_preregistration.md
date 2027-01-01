@@ -1,6 +1,6 @@
 # Experiment 3: does the hidden state notice that the evidence is gone? (P3, gate G3)
 
-Status: DRAFT (to be committed by arya; until then no alarm of this experiment can be fitted)
+Status: COMMITTED 2027-01-01, before any alarm of this experiment was fitted on real data.
 
 Numbers: `prereg/Exp3_thresholds.yaml`. Code: `cra/exp3/`. Plan: paper plan v2.1, hypothesis P3, experiment 3, appendix A.1.
 
