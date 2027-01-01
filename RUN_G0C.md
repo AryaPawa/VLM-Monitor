@@ -53,6 +53,26 @@ The result is `results\g0_small\analysis\g0c\G0c_decision.md`. Both ways run the
 
 To try the code without any data: `python -m pytest -q tests/test_g0_corrected.py` (invented data, a few minutes).
 
+## Run again with the corrected labels (1 January 2027)
+Why: `prereg/CORRECTION_labels_2027-01-01.md`. CPU only. It uses the same code and rules; only 314 chart questions get correct labels.
+```bash
+cd /N/scratch/$USER/vlm-g0c && git checkout main && git pull        # after PR 15 is merged
+export CRA_RESULTS_DIR=/path/to/first-clone/results                   # the folder that contains g0/ and exp1/
+cp -r $CRA_RESULTS_DIR/g0/analysis $CRA_RESULTS_DIR/g0/analysis_before_correction
+
+source scripts/env.sh
+python -m cra.runner.relabel --results-dir $CRA_RESULTS_DIR/g0          # only counts
+python -m cra.runner.relabel --results-dir $CRA_RESULTS_DIR/g0 --write  # corrects; keeps records_before_relabel.jsonl
+python -m cra.runner.relabel --results-dir $CRA_RESULTS_DIR/exp1 --write  # for the hidden-state versions of Exp 2 and Exp 4
+
+J=$(sbatch --parsable -A r02230 -p general slurm/g0_analysis.sbatch)
+sbatch -A r02230 -p general --dependency=afterok:$J slurm/g0c_analysis.sbatch
+```
+The second job checks that it reproduces the first one, so keep this order. Send back:
+```bash
+tar czf g0_corrected_labels_$(date +%m%d).tgz logs/ -C $CRA_RESULTS_DIR/g0 analysis analysis_before_correction
+```
+
 ## If it stops
 * **"needs the hidden states"**: the folder holds records only, or `CRA_RESULTS_DIR` is not the folder that contains `g0/`.
 * **"expected 2684" (or 3000, 2000)**: that cell is a smoke merge or incomplete.

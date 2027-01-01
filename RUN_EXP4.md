@@ -2,6 +2,8 @@
 
 What it is and the rules: `prereg/Exp4_preregistration.md`. CPU only, no new inference. It reads the Exp 1 cache, like Exp 2.
 
+**Results folders from before 1 January 2027 hold 314 wrong labels.** Correct them first, or the numbers will not match the report: `RUN_G0C.md`, section "Run again with the corrected labels" (the `relabel` line for `exp1`).
+
 | Part | Needs | Where |
 |---|---|---|
 | `--check` | records | anywhere |
@@ -46,7 +48,14 @@ tar czf exp4_results_$(date +%m%d).tgz logs/ -C $CRA_RESULTS_DIR/exp1/analysis e
 ```
 One job per model; they do not depend on each other. The jobs only read the Exp 1 cells and write to `$CRA_RESULTS_DIR/exp1/analysis/exp4/`.
 
+## Exp 4c: the smallest budget that can be certified (optional part of the plan)
+Rules: `prereg/Exp4c_preregistration.md`. It reads the `_output_scores.npz` files that `--monitor output` wrote for all three models. No GPU, about 3 minutes on 3 cores.
+```powershell
+python -m cra.exp4.ladder --results-dir $R
+```
+
 ## What comes out (`analysis/exp4/`)
+* `Exp4c_ladder.md`, `.json`, `exp4c_ladder.csv`: how small a budget n labels can certify, with and without an alarm.
 * `Exp4_decision.md`: verdicts of P4a, P4b and gate G4, and all tables (Table 2 of the paper). `Exp4_decision.json`: the verdicts only.
 * `exp4_label_curves.csv`: certified limit against n for every monitor (Figure 5).
 * `exp4_<model>_<monitor>.json` and `_scores.npz`: every number, and the out-of-fold score of every question.

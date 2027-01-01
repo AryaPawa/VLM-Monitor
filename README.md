@@ -318,7 +318,7 @@ cra/data/       downloads, manifests, prompts, answer scoring
 cra/models/     inference adapter (exact stock forward + compression + capture), operators, attention capture, token grid
 cra/runner/     resumable sharded runner, merge, identity gate, accuracy report
 cra/exp2/       Exp 2: checked loading of the Exp 1 cache, frozen and refitted monitors, decomposition, verdicts
-cra/exp4/       Exp 4: budget-aware monitor and its rivals, transfer test (P4a), certificates from few labels (P4b), gate G4
+cra/exp4/       Exp 4: budget-aware monitor and its rivals, transfer test (P4a), certificates from few labels (P4b), gate G4; smallest certified budget (P4c, ladder.py)
 cra/analysis/   metrics, cluster bootstrap, cross-fitting, monitors, DEM features, G0 analysis, gate
 slurm/          sbatch files (1 node x 3 GPUs) + one-shot submit script; single_gpu/ for 1-GPU-per-job clusters
 scripts/        env setup, downloads, GPU check, CPU smoke test
