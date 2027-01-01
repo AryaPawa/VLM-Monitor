@@ -1,0 +1,52 @@
+# Exp 4 (P4: can one budget-aware monitor be repaired and certified at a new budget with few labels?), machine-readable.
+# cra.exp4 reads every number from here. Text and reasons: prereg/Exp4_preregistration.md
+models: [llava15_7b, qwen25vl_7b, qwen3vl_8b]
+monitors: [output, fusion]  # each gets its own verdict; the .md says which one is the headline
+seed: 20261214              # as G0, Exp 1 and Exp 2: same dev images, same folds
+alpha: 0.05                 # one-sided; divided by the number of models for every bound used in a verdict
+min_models: 2
+n_boot: 10000               # paired image-cluster bootstrap resamples (P4a)
+
+# Target cells: never seen by the budget-aware monitor M4
+target_budget: 0.111
+source_budgets: [1.0, 0.5, 0.25]
+
+# Monitors
+dev_fraction: 0.2           # as G0; dev images make every choice below and are in no reported number
+folds: 5
+dev_folds: 3
+probe_pca: 256
+hidden_C_grid: [1.0e-6, 1.0e-5, 1.0e-4, 1.0e-3, 1.0e-2]   # as Exp 2
+output_C_grid: [0.01, 0.1, 1.0, 10.0]                     # as Exp 2
+m4_C_grid: [1.0e-5, 1.0e-4, 1.0e-3, 1.0e-2, 1.0e-1, 1.0]
+m4_slope_grid: [0.0, 1.0]   # 0 = only the level moves with the budget; 1 = every input's weight may move too
+realign_ridge: 1.0          # M5: ridge penalty of the label-free map (standardised inputs)
+min_group_rows: 50
+min_failures_per_fit: 200
+
+# P4a: transfer
+material_refit_gain: 0.01   # below this AUROC gain of the refit there is nothing to recover
+recovered: 0.50             # plan: M4 recovers at least half of the refit gain
+not_recovered: 0.25         # plan: below a quarter = "a refit per budget is needed"
+
+# P4b: certificate from n labels of the new cell
+n_labels: [100, 200, 500, 1000]
+n_decide: [100, 200, 500]   # plan: "at n <= 500"
+target_fpr: 0.10            # certified, for one threshold over all tasks
+delta_fpr: 0.025            # risk that the certified threshold has more than 10% false alarms
+delta_pU: 0.025             # risk that the undetected-failure rate is above its bound; the two add up to delta = 0.05
+success_share: 0.36         # the threshold uses the first ceil(0.36 n) correct answers drawn (36 is the least that can certify 10%)
+refit_train_share: 0.5      # refit from n labels: this share trains, the rest certifies
+refit_C_grid: [0.001, 0.01, 0.1, 1.0]
+refit_dev_draws: 10         # dev draws that choose the penalty of the small refit, per cell and n
+n_splits: 2000              # random label draws per cell (plan: at least 200); many, so that chance cannot make a valid certificate look wrong
+n_splits_refit: 500         # draws for which the small refit is fitted as well (the first ones of the same draws)
+n_boot_populations: 200     # image resamples for the uncertainty of a difference
+n_splits_per_boot: 50       # label draws in each resample, so that they add little to the spread between resamples
+n_splits_per_boot_refit: 5  # the same for the small refit
+
+# Guards on the Exp 1 cells (as Exp 2)
+n_items: {pope_adv: 2684, gqa: 3000, answerability: 2000, textvqa: 2000}
+max_dropped_fraction: 0.02
+kept_ratio_bounds: [0.9, 1.25]
+max_same_as_full: 0.10
