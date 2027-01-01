@@ -28,3 +28,16 @@ version of a check: the rule "no third G0" still holds.
 * Answers were cut at 10 tokens. For 30 questions the true number has more than 10 digits, so no answer could be right. They stay "wrong".
 * GQA uses exact match. About 10 to 12% of the GQA answers marked wrong at full budget contain the gold answer or are contained in it
   ("waffle" for "waffles").
+
+**What the correction changed** (same locked rules, output monitor; separate code gives the same numbers).
+
+| Result | Faulty labels | Correct labels |
+|---|---|---|
+| Accuracy at full budget, Qwen2.5-VL / Qwen3-VL (mean of four tasks) | 73.7 / 76.5% | 77.1 / 79.8% |
+| Exp 2, P2 | not supported | partly supported (11% only) |
+| Exp 2, gate G2 | fail | fail |
+| Exp 4, P4a | supported | supported |
+| Exp 4, P4b | supported | **not supported** |
+| Exp 4, gate G4 | pass | pass, through P4a alone |
+| P1 rule for gate G1 (not pre-registered as code) | 2 of 3 models | 1 of 3 models |
+| Exp 4c, steps gained by the alarm at n = 500 (LLaVA / Qwen2.5 / Qwen3) | see history | +1.78 / +1.34 / +1.01 |

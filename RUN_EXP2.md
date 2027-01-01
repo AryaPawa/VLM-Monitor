@@ -2,6 +2,8 @@
 
 What it is and the rules: `prereg/Exp2_preregistration.md`. CPU only, no new inference. It reads the Exp 1 cache.
 
+**Results folders from before 1 January 2027 hold 314 wrong labels.** Correct them first, or the numbers will not match the report: `RUN_G0C.md`, section "Run again with the corrected labels" (the `relabel` line for `exp1`).
+
 | Part | Needs | Where |
 |---|---|---|
 | `--check` | records | anywhere |
