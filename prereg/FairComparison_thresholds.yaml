@@ -1,0 +1,15 @@
+# Fair comparison of the alarms with and without the hidden state (Exp 2 and Exp 4), machine-readable.
+# cra.fair.compare reads every number from here. Text and reasons: prereg/FairComparison_preregistration.md
+# How the alarms are fitted (folds, dev images, penalties, PCA) stays in Exp2_thresholds.yaml and Exp4_thresholds.yaml, unchanged.
+models: [llava15_7b, qwen25vl_7b, qwen3vl_8b]
+seed: 20261214
+alpha: 0.05                 # one-sided, divided by the number of models for every bound used in a verdict
+min_models: 2
+n_boot: 10000               # paired image-cluster bootstrap resamples
+target_fpr: 0.10            # per task, re-set in each configuration, as in Exp 2
+material_gain: 0.03         # fewer missed failures, as a share of all failures (3 points, the size Exp 2 calls material)
+headline: refit             # the alarm version whose verdict answers the question
+deployment: m4_budget       # the version one would use at a new budget; its own verdict
+question_share_grid: [1.0, 0.1, 0.01, 0.001, 0.0001]   # penalty strength of the question columns relative to the others; dev images choose, 0.0001 = off
+regimes: {full: [1.0], moderate: [0.5, 0.25], severe: [0.111]}
+decide_on: severe

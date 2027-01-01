@@ -101,6 +101,8 @@ def success_group(r: dict) -> str:
 class Cache:
     """Everything Exp 2 reads for one model. Axis 0 = configuration (0 = full budget), axis 1 = item."""
 
+    weight = None  # one factor per column of X, after standardising; None = all 1. Only cra.fair.question sets it.
+
     def __init__(self, mdir: Path, exp: dict, pre: dict):
         self.mdir, self.pre, self.cfgs, self.tasks = mdir, pre, configurations(exp, mdir.name), tasks_of(exp)
         by_task: dict[str, list[dict]] = {}
@@ -121,11 +123,15 @@ class Cache:
         self.dev = dev_mask(self.cluster, float(pre["dev_fraction"]), int(pre["seed"]))
         self.y = np.array([[int(r["failure"]) for r in row] for row in recs])
         self.group = np.array([[failure_group(r) if r["failure"] else success_group(r) for r in row] for row in recs])
-        # one feature encoding for all configurations: a frozen monitor must find the same columns everywhere
-        flat = [r for row in recs for r in row]
-        X = features(flat, np.array([r["task"] for r in flat]), int(pre["min_group_rows"]) * len(self.cfgs))["lin"]["output"]
-        self.X = X.reshape(len(self.cfgs), len(self.item_ids), -1)
+        self.X = self.encode(recs)
         self.T = np.column_stack([self.task == t for t in self.tasks]).astype(float)
+
+    def encode(self, recs: list[list[dict]]) -> np.ndarray:
+        """What the monitors without the hidden state see, [configuration, item, column]; recs[configuration][item].
+        One encoding for all configurations: a frozen monitor must find the same columns everywhere."""
+        flat = [r for row in recs for r in row]
+        X = features(flat, np.array([r["task"] for r in flat]), int(self.pre["min_group_rows"]) * len(recs))["lin"]["output"]
+        return X.reshape(len(recs), len(recs[0]), -1)
 
     def hidden(self, rows: np.ndarray, layer: int | None = None) -> np.ndarray:
         """Final-prompt-token states [configuration, item in rows, (layer,) width] of the selected items."""
