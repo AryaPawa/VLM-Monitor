@@ -55,7 +55,7 @@ def world(cause: str, seed: int = 0, n: int = 4000):
         group[c] = [f"{t}:{q if f else 'answered'}" for t, q, f in zip(task, kind, y[c], strict=True)]
     cluster = np.array([f"{t}:{i // 2}" for i, t in enumerate(task)])
     from cra.analysis.crossfit import dev_mask
-    D = SimpleNamespace(mdir=Path("mA"), pre=PRE, cfgs=CFGS, tasks=TASKS, item_ids=[f"{t}:{i}" for i, t in enumerate(task)], n_dropped=0,
+    D = SimpleNamespace(mdir=Path("mA"), pre=PRE, weight=None, cfgs=CFGS, tasks=TASKS, item_ids=[f"{t}:{i}" for i, t in enumerate(task)], n_dropped=0,
                         task=task, cluster=cluster, dev=dev_mask(cluster, 0.2, 1), y=y, group=group.astype(str), X=X,
                         T=np.column_stack([task == t for t in TASKS]).astype(float))
     H = np.stack([rng.normal(size=(3, N, 12)), np.concatenate([X, rng.normal(size=(3, N, 8))], 2)], 2).astype(np.float32)  # layer 1 = signal

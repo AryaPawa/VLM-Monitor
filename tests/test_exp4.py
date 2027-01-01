@@ -38,6 +38,8 @@ PRE = REAL | {"n_boot": 200, "probe_pca": 8, "hidden_C_grid": [1e-3, 1e-1], "out
 class World:
     """A ready-made cache. x0 and x1 are both visible; which of them says "failure" is `kind`, as a function of b = log2(1/budget)."""
 
+    weight = None
+
     def __init__(self, kind: str, seed: int = 0, n: int = 2000, only_hidden: bool = False):
         rng, N, nc = np.random.default_rng(seed), 2 * n, len(CFGS)
         self.mdir, self.pre, self.cfgs, self.tasks, self.n_dropped = Path("mA"), PRE, CFGS, TASKS, 0

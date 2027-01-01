@@ -20,14 +20,20 @@ from cra.occlusion.analyze import hidden_block, logistic, scaled
 from cra.utils.logging import log
 
 
+def scaled_inputs(weight: np.ndarray | None, X_tr: np.ndarray, X_te: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Standardised columns. weight (None in Exp 2 and Exp 4) multiplies them afterwards: a column with weight w has penalty 1 / (w^2 C)."""
+    A, B = scaled(X_tr, X_te)
+    return (A, B) if weight is None else (A * weight, B * weight)
+
+
 def fit_score(monitor: str, spec: dict, train: tuple, y: np.ndarray, test: tuple, n_pca: int) -> np.ndarray:
     """train, test = (output features, task columns, hidden state or None). Returns P(failure) of the test rows."""
     if monitor == "output":
-        X_tr, X_te = scaled(train[0], test[0])
+        X_tr, X_te = scaled_inputs(spec.get("column_weight"), train[0], test[0])
         return logistic(X_tr, y, X_te, spec["C_x"])
     Z_tr, Z_te = hidden_block(train[2], test[2], n_pca)
     if monitor == "fusion":
-        X_tr, X_te = scaled(train[0], test[0])
+        X_tr, X_te = scaled_inputs(spec.get("column_weight"), train[0], test[0])
         return two_penalties(Z_tr, X_tr, y, Z_te, X_te, spec["C_h"], spec["C_x"])
     return two_penalties(Z_tr, train[1], y, Z_te, test[1], spec["C_h"], 1.0)
 
@@ -44,12 +50,12 @@ def choose(D: Cache, monitor: str) -> dict:
     X, T = D.X[:, dev], D.T[dev]
     mean_auc = lambda s: float(np.mean([stratified_auroc(y[c], s[c], st) for c in range(nc)]))
     best = lambda table: max(table, key=table.get)
-    spec, tables = {"monitor": monitor}, {}
+    spec, tables = {"monitor": monitor} | ({} if D.weight is None else {"column_weight": D.weight}), {}
     if monitor != "probe":
         S = {float(C): np.full(y.shape, np.nan) for C in D.pre["output_C_grid"]}
         for c in range(nc):
             for f in range(k):
-                a, b = scaled(X[c, folds != f], X[c, folds == f])
+                a, b = scaled_inputs(D.weight, X[c, folds != f], X[c, folds == f])
                 for C in S:
                     S[C][c, folds == f] = logistic(a, y[c, folds != f], b, C)
         tables["C_x"] = {C: mean_auc(s) for C, s in S.items()}
@@ -60,7 +66,7 @@ def choose(D: Cache, monitor: str) -> dict:
         for c in range(nc):
             for f in range(k):
                 tr, te = folds != f, folds == f
-                O_tr, O_te = scaled(X[c, tr], X[c, te]) if monitor == "fusion" else (T[tr], T[te])
+                O_tr, O_te = scaled_inputs(D.weight, X[c, tr], X[c, te]) if monitor == "fusion" else (T[tr], T[te])
                 for li in range(H.shape[2]):
                     Z_tr, Z_te = hidden_block(H[c, tr, li], H[c, te, li], npca)
                     for C in (C for l, C in S if l == li):
@@ -68,7 +74,7 @@ def choose(D: Cache, monitor: str) -> dict:
         tables["layer_C"] = {key: mean_auc(s) for key, s in S.items()}
         spec["layer"], spec["C_h"] = best(tables["layer_C"])
     spec["dev_auroc"] = {name: {str(k): v for k, v in t.items()} for name, t in tables.items()}
-    log("exp2_choice", model=D.mdir.name, **{k: v for k, v in spec.items() if k != "dev_auroc"})
+    log("exp2_choice", model=D.mdir.name, **{k: v for k, v in spec.items() if k not in ("dev_auroc", "column_weight")})
     return spec
 
 

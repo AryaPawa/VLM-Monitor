@@ -39,7 +39,7 @@ class Inputs:
     """Scaler (and PCA of the hidden state), fitted without labels. The hidden columns get the penalty 1/C_h through their scale."""
 
     def __init__(self, spec: dict, X: np.ndarray, H: np.ndarray | None, n_pca: int):
-        self.sx, self.ratio = StandardScaler().fit(X), 1.0
+        self.sx, self.ratio, self.weight = StandardScaler().fit(X), 1.0, spec.get("column_weight")
         self.sh = self.pca = None
         if H is not None:
             self.ratio = float(np.sqrt(spec["C_h"] / spec["C_x"]))
@@ -49,6 +49,8 @@ class Inputs:
 
     def __call__(self, X: np.ndarray, H: np.ndarray | None) -> np.ndarray:
         A = self.sx.transform(X)
+        if self.weight is not None:  # never in Exp 4 itself; see cra.exp2.monitors.scaled_inputs
+            A = A * self.weight
         if self.pca is None:
             return A
         return np.hstack([self.pca.transform(self.sh.transform(H)).astype(np.float64) * self.ratio, A])
