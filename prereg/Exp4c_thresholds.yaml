@@ -1,0 +1,13 @@
+# Exp 4c (P4c: the smallest token budget that n labels can certify), machine-readable.
+# cra.exp4.ladder reads every number from here. Text and reasons: prereg/Exp4c_preregistration.md
+# The certificate itself (false-alarm limit, risks, number of correct answers used) is that of prereg/Exp4_thresholds.yaml.
+models: [llava15_7b, qwen25vl_7b, qwen3vl_8b]
+seed: 20261214
+n_labels: [100, 200, 500, 1000]   # questions with a known answer; each one is asked at every budget
+n_headline: 500                   # plan: "at n <= 500"
+promises: [0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40]   # a: at most this share of all questions is a failure without an alarm
+monitors: [frozen, m4_budget, refit]                   # "no alarm" is always added
+n_splits: 2000                    # random label draws per operator
+n_boot_populations: 200           # image resamples for the uncertainty of a difference
+n_splits_per_boot: 50
+alpha: 0.05                       # one-sided, divided by the number of models
