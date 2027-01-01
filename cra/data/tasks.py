@@ -127,13 +127,17 @@ def parse_yes_no(text: str) -> str:
 
 
 _NUM = re.compile(r"^-?\d+(\.\d+)?$")
+_FRACTION = re.compile(r"^(-?\d+)/(\d+)$")
 
 
 def _number(text: str) -> float | None:
-    """A single number in the answer (thousands separators, %, $ and a trailing '.' allowed)."""
+    """A single number in the answer (thousands separators, %, $ and a trailing '.' allowed).
+    A fraction is a number too: the PlotQA gold answers store 17.76 as "444/25"."""
     t = text.strip().lower().split("\n")[0].strip().rstrip(".")
     t = re.sub(r"(?<=\d),(?=\d{3}\b)", "", t).replace("%", "").replace("$", "").strip()
     t = _NUMBER_WORDS.get(t, t)
+    if (m := _FRACTION.match(t)) and int(m[2]):
+        return int(m[1]) / int(m[2])
     return float(t) if _NUM.match(t) else None
 
 
