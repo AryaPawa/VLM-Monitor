@@ -41,6 +41,9 @@ then an estimated 1 hour or less per model).
 > **Fair comparison, does the hidden state help? (rules locked 1 Jan 2027, not run yet).** `cra.fair.compare` compares the alarms of Exp 2 and Exp 4 with and without the
 > hidden state on the same questions, once more with the question visible to both sides (CPU only, needs the hidden states): [`RUN_FAIR.md`](RUN_FAIR.md).
 > Each model gets its own verdict. How the earlier experiments are reported model by model: [`prereg/PER_MODEL_2027-01-01.md`](prereg/PER_MODEL_2027-01-01.md).
+>
+> **Exp 3, does the hidden state notice that the evidence is gone? (rules locked 1 Jan 2027, not run yet).** `cra.exp3.analyze` compares missed with absent objects by the share of
+> the object's tokens kept, and unlucky with lucky draws of random pruning (CPU only, needs the hidden states): [`RUN_EXP3.md`](RUN_EXP3.md).
 
 ---
 
@@ -317,11 +320,12 @@ Qwen2.5-VL and Qwen3-VL (including DeepStack and M-RoPE), so the real code paths
 
 ```
 configs/        paths, models (HF ids, pixel budgets), experiments (g0, exp0_smoke), reference accuracies
-prereg/         thresholds (machine-readable) + pre-registration text: G0, corrected G0 check (G0c), Exp 2, Exp 4, fair comparison, hidden-object test
+prereg/         thresholds (machine-readable) + pre-registration text: G0, corrected G0 check (G0c), Exp 2, Exp 3, Exp 4, fair comparison, hidden-object test
 cra/data/       downloads, manifests, prompts, answer scoring
 cra/models/     inference adapter (exact stock forward + compression + capture), operators, attention capture, token grid
 cra/runner/     resumable sharded runner, merge, identity gate, accuracy report
 cra/exp2/       Exp 2: checked loading of the Exp 1 cache, frozen and refitted monitors, decomposition, verdicts
+cra/exp3/       Exp 3: missed or absent object by share of its tokens kept, unlucky or lucky random draws (P3, gate G3)
 cra/exp4/       Exp 4: budget-aware monitor and its rivals, transfer test (P4a), certificates from few labels (P4b), gate G4; smallest certified budget (P4c, ladder.py)
 cra/fair/       alarms with and without the hidden state on equal terms, and the control that sees the question (question.py)
 cra/analysis/   metrics, cluster bootstrap, cross-fitting, monitors, DEM features, G0 analysis, gate

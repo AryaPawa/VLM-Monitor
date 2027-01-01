@@ -1,0 +1,42 @@
+# Experiment 3 (evidence absence, P3, gate G3), machine-readable. cra.exp3 reads every number from here.
+# Text and reasons: prereg/Exp3_preregistration.md
+models: [llava15_7b, qwen25vl_7b, qwen3vl_8b]
+seed: 20261214              # as G0, G0c, Exp 2, Exp 4: same dev images, same folds
+alpha: 0.05                 # one-sided, divided by the number of models for every bound used in a verdict
+n_boot: 10000               # paired image-cluster bootstrap resamples
+min_gain: 0.05              # AUROC, as the plan's P3 and as G0c part B
+task: pope_adv              # the only questions whose object has a COCO mask
+operators: [random, divprune, fastv, pool]   # not `resolution`: no image token is dropped, so no share is kept
+budgets: [0.5, 0.25, 0.111]
+n_items: {pope_adv: 2684}   # refuses smoke merges
+max_dropped_fraction: 0.02  # file checks, as in Exp 2
+kept_ratio_bounds: [0.9, 1.25]
+max_same_as_full: 0.10
+
+# How the alarms are fitted: the code and the settings of G0c, unchanged
+dev_fraction: 0.2           # dev images choose layer, penalties and model class, and score nothing
+folds: 5
+probe_pca: 256
+hidden_C_grid: [1.0e-6, 1.0e-5, 1.0e-4, 1.0e-3, 1.0e-2]
+output_C_grid: [0.01, 0.1, 1.0, 10.0]
+min_group_rows: 50
+
+# Test 1: missed object or absent object? ("no" answers)
+part_kept: [0.0, 0.75]      # the plan's 1-75% bins: more than 0, at most 0.75
+bins: [0.0, 0.25, 0.75, 1.0]
+seen_before: [random@0.111, fastv@0.111, pool@0.111]   # configurations of G0c part B
+missed_min: 300             # missed objects in the 1-75% bins, main images
+missed_min_unseen: 200      # the same without the configurations of G0c
+
+# Test 2: unlucky or lucky draw? (random pruning)
+lost_share: 0.5             # unlucky: at most half of the budget's share of the object is kept; lucky: at least the budget's share
+chance_draws: 2000          # simulated draws per question for the chance of bad luck
+chance_range: [0.02, 0.98]  # questions whose outcome was (almost) fixed in advance say nothing
+chance_bins: 5
+lost_min: 200               # unlucky draws, main images
+kept_share_tolerance: 0.01  # recomputed from masks and seeds against the recorded share
+before_max_gain: 0.05       # guard: the state BEFORE pruning must not predict the draw better than the chance alone
+
+# Limit: nothing of the object is left
+gone_operators: [random, divprune]   # tokens are removed before the language model; fastv removes them inside it, pool dilutes them
+gone_min: 150
