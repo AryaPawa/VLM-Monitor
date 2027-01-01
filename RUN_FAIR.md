@@ -1,11 +1,10 @@
 # Hidden-state runs of Exp 2 and Exp 4, and the fair comparison
 
-Rules: `prereg/FairComparison_preregistration.md` (draft until you lock it). CPU only, no new inference. **Quartz only**: it needs the hidden states of Exp 1 (about 140 GB).
+Rules: `prereg/FairComparison_preregistration.md` (locked on 1 January 2027; one verdict per model). CPU only, no new inference. **Quartz only**: it needs the hidden states of Exp 1 (about 140 GB).
 
 ## Before
 1. **Copy the hidden states to storage that is not purged.** Quartz Slate-Scratch deletes files that were not opened for 30 days, without a warning.
 2. Correct the labels of Exp 1: the `relabel` lines of `RUN_G0C.md`, section "Run again with the corrected labels". If one file is from before and one from after, the comparison stops and says so.
-3. Read the rules and change `Status: DRAFT` to `Status: COMMITTED <date>, before any score of an alarm that sees the question.` on `main`. Without that line nothing is fitted.
 
 ## Run (CPU partition), in a new clone
 ```bash
@@ -34,7 +33,7 @@ Send back the `.tgz`. It holds scores and tables, no hidden states.
 * `fair_<model>.json`, `fair_<exp2|exp4>_<model>_scores.npz`, `..._choice.json`: all numbers, the out-of-fold score of every question, and what the dev images chose.
 
 ## If it stops
-* **"is not committed"**: see "Before", step 3.
+* **"is not committed"**: you are on a version from before the lock. Run `git pull`.
 * **"missing ... run first"**: that command has not finished. Look at its log.
 * **"differ in ['y']"**: one of the files was made with the old labels. Run the named one again.
 * **Out of time**: the finished parts stay. Run the rest with `CRA_FITS="exp4" sbatch ... slurm/fair_comparison.sbatch MODEL`; `CRA_FITS=""` runs only the comparison.

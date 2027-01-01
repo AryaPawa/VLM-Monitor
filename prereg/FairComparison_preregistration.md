@@ -1,9 +1,8 @@
 # Fair comparison: does the hidden state help the alarm of Exp 2 and Exp 4?
 
-Status: DRAFT
+Status: COMMITTED 2027-01-01, before any score of an alarm that sees the question.
 
-To commit, change that line to `Status: COMMITTED <date>, before any score of an alarm that sees the question.`
-No alarm of this comparison can be fitted or compared before that. Numbers: `prereg/FairComparison_thresholds.yaml`.
+No alarm of this comparison could be fitted or compared before that line was written. Numbers: `prereg/FairComparison_thresholds.yaml`.
 
 **This changes no locked rule and no verdict of Exp 2 or Exp 4.** Those experiments judge each alarm alone. This document adds what they do not have: a direct
 comparison of the alarm with and without the hidden state, and a control that sees the question.
@@ -57,15 +56,18 @@ A gain **passes** if it is at least 3 points and its lower bound is above 0. Per
 3. **no help beyond the question**: the upper bound of the gain in the second pair (answer + question) is below 3 points;
 4. **unclear**: anything else.
 
-The verdict over models is the word that at least 2 of 3 models share, otherwise **mixed**. All three models are needed.
+**Each model has its own verdict, and there is none over the models.** The draft had one ("the word that at least 2 of 3 models share"); arya removed it on 1 January 2027, before any score.
+The bounds are already corrected for three models, so a single "helps" is a valid result for that model. In return:
+* the three verdicts are always reported together, in the abstract too if one of them is named there;
+* "helps" in one or two models is written with their names and number, never as "the hidden state helps" in general.
 
-**What each result means for the paper**
+**What each result means for the paper, for the model that has it**
 * helps: the hidden state keeps signs of an error that answer, confidence and question do not show.
 * no help beyond the question: the gain over confidence is knowledge about the question. The paper says so and keeps the simple alarm.
 * no help: this kind of alarm does not find in the hidden state what the confidence has lost.
-* mixed or unclear: reported as such. No further version of this comparison is made.
+* unclear: reported as such. No further version of this comparison is made.
 
-The plan to NeurIPS proposes to build the cascade only if the headline **and** the `m4_budget` verdict are "helps". That is a plan, not a rule of this document.
+The plan to NeurIPS proposes to build the cascade only if the headline **and** the `m4_budget` verdict are "helps" in the same model. That is a plan, not a rule of this document.
 
 ## Secondary (reported, no decision)
 Gains at full budget and at 50 and 25%; gain at 11% minus gain at full budget (is the help larger under compression?); gain by task, because one task can carry the average; everything without the questions on which the
