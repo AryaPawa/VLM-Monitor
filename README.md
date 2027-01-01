@@ -38,8 +38,9 @@ then an estimated 1 hour or less per model).
 > **Exp 4, a budget-aware monitor and its certificate (31 Dec 2026).** `cra.exp4.analyze` tests whether one monitor that is told the budget carries over to
 > unseen settings, and what n = 100 to 1,000 labels can certify (CPU only, same cache): [`RUN_EXP4.md`](RUN_EXP4.md).
 >
-> **Fair comparison, does the hidden state help? (1 Jan 2027, rules not locked yet).** `cra.fair.compare` compares the alarms of Exp 2 and Exp 4 with and without the
+> **Fair comparison, does the hidden state help? (rules locked 1 Jan 2027, not run yet).** `cra.fair.compare` compares the alarms of Exp 2 and Exp 4 with and without the
 > hidden state on the same questions, once more with the question visible to both sides (CPU only, needs the hidden states): [`RUN_FAIR.md`](RUN_FAIR.md).
+> Each model gets its own verdict. How the earlier experiments are reported model by model: [`prereg/PER_MODEL_2027-01-01.md`](prereg/PER_MODEL_2027-01-01.md).
 
 ---
 

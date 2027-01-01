@@ -4,7 +4,6 @@
 models: [llava15_7b, qwen25vl_7b, qwen3vl_8b]
 seed: 20261214
 alpha: 0.05                 # one-sided, divided by the number of models for every bound used in a verdict
-min_models: 2
 n_boot: 10000               # paired image-cluster bootstrap resamples
 target_fpr: 0.10            # per task, re-set in each configuration, as in Exp 2
 material_gain: 0.03         # fewer missed failures, as a share of all failures (3 points, the size Exp 2 calls material)

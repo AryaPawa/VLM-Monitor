@@ -152,11 +152,12 @@ def test_verdict_rules(gains, word):
     assert fc.verdict(gains, load_yaml(fc.PREREG_YAML)) == word
 
 
-def test_decision_needs_two_models_that_agree_and_all_three_present():
+def test_every_model_keeps_its_own_verdict_and_a_missing_one_is_named():
     pre = load_yaml(fc.PREREG_YAML)
     res = lambda *w: {m: {"comparison": {p: {v: {"verdict": x} for v in fc.VERSIONS} for p in fc.POPULATIONS}} for m, x in zip(pre["models"], w)}
-    d = lambda *w: fc.decide(res(*w), pre)["all/refit"]["verdict"]
-    assert d(fc.HELPS, fc.UNCLEAR, fc.HELPS) == fc.HELPS and d(fc.HELPS, fc.UNCLEAR, fc.KNOWS) == "mixed" and d(fc.HELPS, fc.HELPS).startswith("INCOMPLETE")
+    d = lambda *w: fc.decide(res(*w), pre)["all/refit"]
+    assert d(fc.HELPS, fc.UNCLEAR, fc.KNOWS) == {"per_model": dict(zip(pre["models"], (fc.HELPS, fc.UNCLEAR, fc.KNOWS))), "missing": []}
+    assert d(fc.HELPS, fc.HELPS)["missing"] == pre["models"][2:]
 
 
 def cli(mod, args, root, status="COMMITTED test"):
@@ -189,7 +190,7 @@ def test_end_to_end_from_files_to_decision(tmp_path):
     r = fair("--decide")
     assert r.returncode == 0, r.stderr[-3000:]
     d = json.loads((tmp_path / "analysis/fair/Fair_decision.json").read_text(encoding="utf-8"))
-    assert set(d) == {f"{p}/{v}" for p in fc.POPULATIONS for v in fc.VERSIONS} and "nan" not in r.stdout and "INCOMPLETE" not in r.stdout
+    assert set(d) == {f"{p}/{v}" for p in fc.POPULATIONS for v in fc.VERSIONS} and "nan" not in r.stdout and "MISSING" not in r.stdout
     # scores from before a label correction are not compared with scores from after it
     p = tmp_path / "analysis/exp2/exp2_mA_output_scores.npz"
     Z = dict(np.load(p))
